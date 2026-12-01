@@ -56,6 +56,21 @@
   .topbar-back{font-size:12px;color:var(--retelit-sky);font-weight:600;text-decoration:none;display:flex;align-items:center;gap:4px;padding:4px 10px;border-radius:8px;border:1px solid var(--retelit-sky);transition:background .15s;background:transparent;cursor:pointer;}
   .topbar-back:hover{background:rgba(65,187,217,.1);}
   .topbar-right{margin-left:auto;display:flex;align-items:center;gap:10px;}
+  /* Export pozzetti (topbar) */
+  .pz-wrap{position:relative;}
+  .pz-panel{display:none;position:absolute;top:calc(100% + 10px);right:0;width:264px;background:#fff;color:#1b2b3a;border-radius:12px;box-shadow:0 12px 32px rgba(4,63,117,.28);padding:16px;z-index:5000;}
+  .pz-panel.open{display:block;}
+  .pz-panel::before{content:"";position:absolute;top:-6px;right:34px;width:12px;height:12px;background:#fff;transform:rotate(45deg);border-radius:2px;}
+  .pz-title{font-size:14px;font-weight:700;color:var(--retelit-blue);}
+  .pz-sub{font-size:11px;color:#6b7c8d;margin:2px 0 12px;}
+  .pz-lbl{display:block;font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#6b7c8d;margin:10px 0 5px;}
+  .pz-sel{width:100%;font:inherit;font-size:13px;padding:8px 10px;border:1px solid #d3dbe4;border-radius:8px;background:#fff;color:#1b2b3a;}
+  .pz-sel:focus{outline:2px solid var(--retelit-sky,#41BBD9);outline-offset:0;}
+  .pz-seg{display:flex;background:#eef2f6;border-radius:8px;padding:3px;gap:3px;}
+  .pz-seg button{flex:1;font:inherit;font-size:12.5px;font-weight:600;padding:7px 0;border:0;border-radius:6px;background:transparent;color:#4a5b6c;cursor:pointer;}
+  .pz-seg button.on{background:#fff;color:var(--retelit-blue);box-shadow:0 1px 3px rgba(0,0,0,.15);}
+  .pz-go{width:100%;margin-top:16px;font:inherit;font-size:13px;font-weight:700;padding:10px 0;border:0;border-radius:8px;background:var(--retelit-blue);color:#fff;cursor:pointer;}
+  .pz-go:hover{background:var(--retelit-blue-75);} .pz-go:disabled{opacity:.6;cursor:wait;}
   .btn{font-size:11px;padding:5px 14px;border-radius:5px;background:var(--accent);color:white;border:none;cursor:pointer;font-family:var(--font-body);font-weight:500;transition:opacity 0.2s;white-space:nowrap;text-decoration:none;display:inline-flex;align-items:center;gap:5px;}
   .btn:hover{opacity:0.85;}
   .btn.secondary{background:var(--surface2);border:1px solid var(--border);color:var(--text);}
@@ -883,6 +898,21 @@
   </div>
   <div class="topbar-right">
     <button class="topbar-back" id="deniedBtn" onclick="openDeniedModal()" title="Seleziona le pratiche da mostrare come DENIED nel Report AWS">⛔ Negati <span id="deniedCount">0</span></button>
+    <div class="pz-wrap" id="pozzExpWrap">
+      <button class="topbar-back" id="pozzExpBtn" onclick="togglePozzExport(event)" title="Esporta solo i pozzetti (KMZ / GeoJSON), per lotto o tutti">⬇ Pozzetti</button>
+      <div class="pz-panel" id="pozzExpPanel" onclick="event.stopPropagation()">
+        <div class="pz-title">Esporta pozzetti</div>
+        <div class="pz-sub">Solo pozzetti, senza tratte né SED</div>
+        <label class="pz-lbl" for="pozzExpLotto">Lotto</label>
+        <select class="pz-sel" id="pozzExpLotto"><option value="">Tutti i lotti</option></select>
+        <label class="pz-lbl">Formato</label>
+        <div class="pz-seg">
+          <button type="button" class="on" data-fmt="kmz" onclick="setPozzExpFmt('kmz')">KMZ</button>
+          <button type="button" data-fmt="geojson" onclick="setPozzExpFmt('geojson')">GeoJSON</button>
+        </div>
+        <button type="button" class="pz-go" id="pozzExpGo" onclick="exportPozzettiXlsx()">Scarica</button>
+      </div>
+    </div>
     <button class="topbar-back" id="reportAwsBtn" onclick="generaReportAWS()" title="Genera un PowerPoint con uno screenshot mappa per cluster (modalità Progettazione)">Report AWS</button>
     <button class="topbar-back" onclick="exportGeoJSON()" title="Esporta il tracciato (o i lotti filtrati) in formato GeoJSON">⬇ GeoJSON</button>
     <a href="hub.html" class="topbar-back">&larr; Hub</a>
@@ -3241,38 +3271,44 @@ function toggleSED(forcedState) {
   }
 }
 
-// ── Export pozzetti KMZ/GeoJSON (filtro per lotto o tutti) ─────────────────────────
-let _pozzXlsLottiLoaded = false;
-async function togglePozzXlsPanel() {
-  const panel = document.getElementById('pozzXlsPanel');
-  const open = panel.style.display === 'none';
-  panel.style.display = open ? 'flex' : 'none';
+// ── Export pozzetti KMZ/GeoJSON (topbar, popover: lotto o tutti) ─────────────
+let _pozzXlsLottiLoaded = false, _pozzXlsFmt = 'kmz';
+function _pozzXlsApi() { return (window.ENRI && window.ENRI.apiBase) || localStorage.getItem('enri_api_base') || ''; }
+function closePozzExport() { const p = document.getElementById('pozzExpPanel'); if (p) p.classList.remove('open'); }
+async function togglePozzExport(ev) {
+  if (ev) ev.stopPropagation();
+  const panel = document.getElementById('pozzExpPanel');
+  const open = !panel.classList.contains('open');
+  panel.classList.toggle('open', open);
   if (!open || _pozzXlsLottiLoaded) return;
   try {
-    const base = (window.ENRI && window.ENRI.apiBase) || localStorage.getItem('enri_api_base') || '';
-    const r = await fetch(base + '/api/pozzetti/meta', { headers: { 'x-session-token': _sessionToken() } });
+    const r = await fetch(_pozzXlsApi() + '/api/pozzetti/meta', { headers: { 'x-session-token': _sessionToken() } });
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    const lotti = (await r.json()).lotti || [];
-    const sel = document.getElementById('pozzXlsLotto');
-    lotti.forEach(l => { const o = document.createElement('option'); o.value = l; o.textContent = 'Lotto ' + l; sel.appendChild(o); });
+    const sel = document.getElementById('pozzExpLotto');
+    ((await r.json()).lotti || []).forEach(l => { const o = document.createElement('option'); o.value = l; o.textContent = 'Lotto ' + l; sel.appendChild(o); });
     _pozzXlsLottiLoaded = true;
   } catch (e) { console.warn('Lotti pozzetti non disponibili:', e.message); }
 }
+function setPozzExpFmt(f) {
+  _pozzXlsFmt = f;
+  document.querySelectorAll('#pozzExpPanel .pz-seg button').forEach(b => b.classList.toggle('on', b.dataset.fmt === f));
+}
 async function exportPozzettiXlsx() {
-  const btn = document.getElementById('pozzXlsGo'), lotto = document.getElementById('pozzXlsLotto').value,
-        fmt = document.getElementById('pozzXlsFmt').value;
-  btn.disabled = true;
+  const btn = document.getElementById('pozzExpGo'), lotto = document.getElementById('pozzExpLotto').value, fmt = _pozzXlsFmt;
+  const txt = btn.textContent; btn.disabled = true; btn.textContent = 'Preparazione…';
   try {
-    const base = (window.ENRI && window.ENRI.apiBase) || localStorage.getItem('enri_api_base') || '';
-    const r = await fetch(base + '/api/pozzetti/export?formato=' + fmt + (lotto ? '&lotto=' + encodeURIComponent(lotto) : ''),
+    const r = await fetch(_pozzXlsApi() + '/api/pozzetti/export?formato=' + fmt + (lotto ? '&lotto=' + encodeURIComponent(lotto) : ''),
       { headers: { 'x-session-token': _sessionToken() } });
     if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(typeof d.detail === 'string' ? d.detail : 'HTTP ' + r.status); }
     const url = URL.createObjectURL(await r.blob()), a = document.createElement('a');
     a.href = url; a.download = 'pozzetti_' + (lotto || 'tutti') + '_' + new Date().toISOString().slice(0, 10) + '.' + fmt;
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+    closePozzExport();
   } catch (e) { alert('Export pozzetti non riuscito: ' + e.message); }
-  finally { btn.disabled = false; }
+  finally { btn.disabled = false; btn.textContent = txt; }
 }
+document.addEventListener('click', e => { if (!e.target.closest('#pozzExpWrap')) closePozzExport(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closePozzExport(); });
 
 // Controllo Leaflet per il tasto SED (topleft, sotto Misura)
 const SedControl = L.Control.extend({
@@ -3289,16 +3325,6 @@ const SedControl = L.Control.extend({
     pb.title = 'Pozzetti';
     pb.innerHTML = 'POZZETTI';
     L.DomEvent.on(pb, 'click', () => togglePozzetti());
-    const xb = L.DomUtil.create('div', 'sed-control-btn', row);
-    xb.id = 'pozzXlsBtn'; xb.title = 'Esporta SOLO i pozzetti (KMZ / GeoJSON), per lotto o tutti'; xb.innerHTML = '⬇ POZZETTI';
-    const xp = L.DomUtil.create('div', '', row);
-    xp.id = 'pozzXlsPanel';
-    xp.style.cssText = 'display:none;align-items:center;gap:6px;background:#fff;border:1px solid #d9dee6;border-radius:6px;padding:4px 6px;font-size:12px;';
-    xp.innerHTML = '<b style="white-space:nowrap">Solo pozzetti</b><select id="pozzXlsLotto" style="font-size:12px;padding:2px 4px"><option value="">Tutti i lotti</option></select>'
-      + '<select id="pozzXlsFmt" style="font-size:12px;padding:2px 4px"><option value="kmz">KMZ</option><option value="geojson">GeoJSON</option></select>'
-      + '<button type="button" id="pozzXlsGo" style="font-size:12px;padding:3px 8px;cursor:pointer">Scarica</button>';
-    L.DomEvent.on(xb, 'click', () => togglePozzXlsPanel());
-    L.DomEvent.on(xp.querySelector('#pozzXlsGo'), 'click', () => exportPozzettiXlsx());
     L.DomEvent.disableClickPropagation(row);
     return row;
   }
