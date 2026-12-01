@@ -5427,6 +5427,71 @@ def _pozz_next_code(feats: list) -> str:
     return f"{POZZ_CODE_PREFIX}-{n:04d}"
 
 
+@app.get("/api/pozzetti/export")
+async def pozzetti_export(lotto: str = "", formato: str = "geojson", sess: dict = Depends(_require_staff_session)):
+    """Esporta i pozzetti (pozzetti_merged.geojson) in GeoJSON o KMZ. `lotto` vuoto/'tutti' = tutti;
+    altrimenti uno o più lotti separati da virgola (es. '1A' o '1A,2B'). Proprietà originali invariate."""
+    import zipfile
+    from xml.sax.saxutils import escape
+
+    fmt = (formato or "geojson").strip().lower()
+    if fmt not in ("geojson", "kmz"):
+        raise HTTPException(400, "formato deve essere 'geojson' o 'kmz'")
+    want = {x.strip().upper() for x in (lotto or "").split(",") if x.strip()}
+    if want & {"TUTTI", "TUTTO", "ALL"}:
+        want = set()
+    gj = await _pozz_load()
+    feats = [f for f in gj["features"]
+             if not want or str((f.get("properties") or {}).get("Lotto", "")).strip().upper() in want]
+    feats.sort(key=lambda f: (str((f.get("properties") or {}).get("Lotto", "")),
+                              str((f.get("properties") or {}).get("codice") or (f.get("properties") or {}).get("name") or "")))
+    tag = "tutti" if not want else "_".join(sorted(want))
+    day = datetime.now().strftime("%Y-%m-%d")
+
+    if fmt == "geojson":
+        out = {k: v for k, v in gj.items() if k != "features"}
+        out["features"] = feats
+        return Response(content=json.dumps(out, ensure_ascii=False).encode("utf-8"),
+                        media_type="application/geo+json",
+                        headers={"Content-Disposition": f'attachment; filename="pozzetti_{tag}_{day}.geojson"'})
+
+    # KMZ: KML (cartelle per lotto, stile per tipologia, tutte le proprietà in ExtendedData) zippato
+    COL = {"125x80": "ff753f04", "224x124": "ff9e17b5"}   # aabbggrr di #043F75 / #B5179E
+    kml = ['<?xml version="1.0" encoding="UTF-8"?>',
+           '<kml xmlns="http://www.opengis.net/kml/2.2"><Document>',
+           f"<name>Pozzetti {escape(tag)}</name>"]
+    for t, c in COL.items():
+        kml.append(f'<Style id="t{t}"><IconStyle><color>{c}</color><scale>0.9</scale><Icon><href>http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon></IconStyle></Style>')
+    kml.append('<Style id="tdef"><IconStyle><color>ff753f04</color><scale>0.9</scale><Icon><href>http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon></IconStyle></Style>')
+    cur, opened = None, False
+    for f in feats:
+        pr = f.get("properties") or {}
+        c = (f.get("geometry") or {}).get("coordinates")
+        if not (isinstance(c, (list, tuple)) and len(c) >= 2 and all(isinstance(x, (int, float)) for x in c[:2])):
+            continue
+        lt = str(pr.get("Lotto", "") or "")
+        if not opened or lt != cur:
+            if opened:
+                kml.append("</Folder>")
+            kml.append(f"<Folder><name>Lotto {escape(lt) if lt else 'n.d.'}</name>")
+            cur, opened = lt, True
+        nm = pr.get("codice") or pr.get("name") or (f"ID {pr['id']}" if pr.get("id") is not None else "")
+        sid = f"t{pr.get('Tipo')}" if str(pr.get("Tipo", "")).strip() in COL else "tdef"
+        ext = "".join(f'<Data name="{escape(str(k), {chr(34): "&quot;"})}"><value>{escape(str(v))}</value></Data>'
+                      for k, v in pr.items() if v is not None)
+        kml.append(f"<Placemark><name>{escape(str(nm))}</name><styleUrl>#{sid}</styleUrl>"
+                   f"<ExtendedData>{ext}</ExtendedData>"
+                   f"<Point><coordinates>{c[0]:.8f},{c[1]:.8f},0</coordinates></Point></Placemark>")
+    if opened:
+        kml.append("</Folder>")
+    kml.append("</Document></kml>")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("doc.kml", "\n".join(kml))
+    return Response(content=buf.getvalue(), media_type="application/vnd.google-earth.kmz",
+                    headers={"Content-Disposition": f'attachment; filename="pozzetti_{tag}_{day}.kmz"'})
+
+
 @app.get("/api/pozzetti/meta")
 async def pozzetti_meta(sess: dict = Depends(_require_staff_session)):
     """Codice proposto per un nuovo pozzetto + valori esistenti di Lotto/Cluster/Tipo per il form verbali."""
