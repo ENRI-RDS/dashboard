@@ -4039,6 +4039,69 @@ async def _issue_cliente_map(items: list) -> dict:
 _ISSUE_CLIENTE_LAB = {"confermata": "Confermata", "non_confermata": "Non confermata", "si": "Sì"}
 
 
+async def _issue_pozzetto_map(items: list) -> dict:
+    """Per ogni issue nata da un verbale di categoria POZZETTO: (codice pozzetto, lat, lng).
+    Chiave: codice issue. Coordinate dal verbale (radice, poi il verbale d'origine); se mancano
+    (verbali storici) dall'archivio pozzetti_merged.geojson per codice pozzetto / verbale.
+    Issue non legate a un pozzetto → assenti dalla mappa (celle vuote nell'export)."""
+    codes = {d.get("origine_verbale") for d in items if d.get("origine_verbale")}
+    if not codes:
+        return {}
+    proj = {"codice_verbale": 1, "verbale_origine": 1, "categoria": 1, "pozzetto": 1,
+            "pozzetto_lat": 1, "pozzetto_lng": 1}
+    cache = {d["codice_verbale"]: d async for d in sopralluoghi_col.find({"codice_verbale": {"$in": list(codes)}}, proj)}
+    # La radice può non essere tra i `codes`: la si carica una volta sola se serve
+    roots = {}
+    for code in codes:
+        v = cache.get(code)
+        if v:
+            roots[code] = await _sopr_root_code(v, cache)
+    extra = [r for r in set(roots.values()) if r not in cache]
+    if extra:
+        async for d in sopralluoghi_col.find({"codice_verbale": {"$in": extra}}, proj):
+            cache[d["codice_verbale"]] = d
+
+    arch_code, arch_verb = {}, {}
+    try:
+        for f in (await _pozz_load())["features"]:
+            c = (f.get("geometry") or {}).get("coordinates")
+            if not (isinstance(c, (list, tuple)) and len(c) >= 2 and all(isinstance(x, (int, float)) for x in c[:2])):
+                continue
+            pr = f.get("properties") or {}
+            for k in ("codice", "name"):
+                if pr.get(k):
+                    arch_code[str(pr[k]).strip().upper()] = (c[1], c[0])
+            if pr.get("Verbale"):
+                arch_verb[str(pr["Verbale"]).strip()] = (c[1], c[0])
+    except Exception as e:
+        print(f"[export issue] archivio pozzetti non leggibile: {e}")
+
+    by_code = {}
+    for code in codes:
+        v = cache.get(code)
+        if not v:
+            continue
+        rv = cache.get(roots.get(code)) or v
+        cand = [x for x in (rv, v) if x.get("categoria") == "pozzetto"]
+        if not cand:
+            continue
+        la = ln = None
+        for x in cand:
+            if isinstance(x.get("pozzetto_lat"), (int, float)) and isinstance(x.get("pozzetto_lng"), (int, float)):
+                la, ln = x["pozzetto_lat"], x["pozzetto_lng"]
+                break
+        nome = next((str(x.get("pozzetto") or "").strip() for x in cand if x.get("pozzetto")), "")
+        if la is None:
+            hit = arch_code.get(nome.upper()) or next(
+                (arch_verb.get(str(x.get("codice_verbale") or "").strip()) for x in cand
+                 if arch_verb.get(str(x.get("codice_verbale") or "").strip())), None)
+            if hit:
+                la, ln = hit
+        by_code[code] = (nome, la, ln)
+    return {d.get("codice", ""): by_code[d["origine_verbale"]]
+            for d in items if d.get("origine_verbale") in by_code}
+
+
 @app.get("/api/issues")
 async def list_issues(sess: dict = Depends(_require_issue_read_session)):
     items = []
@@ -4486,9 +4549,11 @@ async def export_issues_xlsx(
             "chi ha rilevato l'anomalia", "Descrizione", "data invio segnalazione al system",
             "Riferimento System invio", "metodo di invio", "stato avanzamento", "Priority",
             "Link vs documentazione", "data prevista sistemazione",
-            "Lotto", "Permesso / Pratica", "Ente", "Origine (verbale · punto)", "Segnalazione cliente"]  # ultime 5: extra rispetto alla bozza, in coda
-    _header(ws, cols, [13, 26, 16, 16, 20, 20, 13, 22, 60, 16, 22, 15, 18, 11, 24, 16, 8, 18, 26, 22, 18])
+            "Lotto", "Permesso / Pratica", "Ente", "Origine (verbale · punto)", "Segnalazione cliente",
+            "Pozzetto", "Latitudine", "Longitudine"]  # ultime 8: extra rispetto alla bozza, in coda
+    _header(ws, cols, [13, 26, 16, 16, 20, 20, 13, 22, 60, 16, 22, 15, 18, 11, 24, 16, 8, 18, 26, 22, 18, 16, 12, 12])
     _cm = await _issue_cliente_map(items)
+    _pm = await _issue_pozzetto_map(items)
     for d in items:
         ws.append([
             d.get("codice", ""), _ISSUE_TIPI.get(d.get("prefisso"), ""), d.get("cantiere", ""), d.get("comune", ""),
@@ -4502,6 +4567,7 @@ async def export_issues_xlsx(
             d.get("lotto", ""), d.get("pratica", ""), d.get("ente", ""),
             f"{d['origine_verbale']} · {d.get('origine_item', '')}" if d.get("origine_verbale") else "",
             _ISSUE_CLIENTE_LAB.get(_cm.get(d.get("codice", ""), ""), ""),
+            *(lambda p: (p[0] or "", p[1], p[2]))(_pm.get(d.get("codice", ""), ("", None, None))),
         ])
         r = ws.max_row
         for c in range(1, len(cols) + 1):
@@ -4510,6 +4576,8 @@ async def export_issues_xlsx(
             cell.alignment = Alignment(vertical="top", wrap_text=True)
         for c in (7, 10, 16):
             ws.cell(row=r, column=c).number_format = "DD/MM/YYYY"
+        for c in (23, 24):
+            ws.cell(row=r, column=c).number_format = "0.000000"
         ws.cell(row=r, column=14).fill = PatternFill("solid", fgColor=PRIO_FILL.get(d.get("priority"), "FFFFFF"))
         if d.get("stato") in STATO_FILL:
             ws.cell(row=r, column=13).fill = PatternFill("solid", fgColor=STATO_FILL[d["stato"]])
