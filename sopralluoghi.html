@@ -476,7 +476,11 @@
   .seg-nums b{font-size:22px;font-weight:800;color:var(--accent);line-height:1.1;} .seg-nums .amber b{color:var(--warn);} .seg-nums small{font-size:10.5px;color:var(--muted);font-weight:600;}
   @media(max-width:1300px){.row2{grid-template-columns:repeat(2,minmax(0,1fr));}}
   @media(max-width:760px){.row2{grid-template-columns:1fr;}}
-  .km-row.poz{grid-template-columns:auto .7fr 1.1fr 1.1fr 1.25fr 1.25fr auto;cursor:default;} .km-row.poz.head{position:sticky;top:0;z-index:1;background:var(--surface);font-size:9.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);padding:6px;} .poz-mis{font-size:11px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;min-width:0;} .poz-mis.na{color:var(--muted);font-style:italic;} .btn-poz-prev{background:none;border:1px solid var(--border);color:var(--accent);border-radius:8px;font-size:11px;font-weight:700;padding:4px 10px;cursor:pointer;} .btn-poz-prev:hover{border-color:var(--accent);background:var(--surface2);}
+  .km-row.poz{grid-template-columns:108px .7fr 1.1fr 1.1fr 1fr 1fr 84px;cursor:default;} .km-row.poz.head{position:sticky;top:-6px;margin-top:-6px;padding-top:12px;z-index:1;background:var(--surface);font-size:9.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);padding:6px;} .poz-mis{font-size:11px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;min-width:0;} .poz-mis.na{color:var(--muted);font-weight:600;}
+  .poz-bar{display:flex;flex-wrap:wrap;gap:8px;padding:10px 20px;border-bottom:1px solid var(--border);background:var(--surface);}
+  .poz-bar input,.poz-bar select{font:inherit;font-size:11.5px;padding:6px 9px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);min-width:0;}
+  .poz-bar input{flex:1 1 200px;} .poz-bar select{flex:0 1 auto;max-width:190px;}
+  .poz-bar-reset{font:inherit;font-size:11.5px;font-weight:700;padding:6px 12px;border-radius:8px;border:1px solid var(--border);background:none;color:var(--accent);cursor:pointer;} .btn-poz-prev{background:none;border:1px solid var(--border);color:var(--accent);border-radius:8px;font-size:11px;font-weight:700;padding:4px 10px;cursor:pointer;} .btn-poz-prev:hover{border-color:var(--accent);background:var(--surface2);}
   
   .w-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px 18px;box-shadow:var(--sh-sm);min-height:180px;}
   .w-title{font-weight:800;font-size:13px;color:var(--accent);margin-bottom:12px;}
@@ -834,6 +838,7 @@
       <div class="kpi-modal-title" id="kpiModalTitle">—<small id="kpiModalSub"></small></div>
       <div style="display:flex;gap:8px;align-items:center"><span id="kpiModalActions"></span><button class="kpi-modal-close" onclick="closeKpiModal()">Chiudi ✕</button></div>
     </div>
+    <div class="poz-bar" id="kpiModalBar" style="display:none"></div>
     <div class="kpi-modal-body" id="kpiModalBody"></div>
   </div>
 </div>
@@ -3037,7 +3042,7 @@ async function saveEditModal() {
   finally { btn.disabled = false; }
 }
 
-function closeKpiModal() { document.getElementById('kpiModal').classList.remove('open'); const a = document.getElementById('kpiModalActions'); if (a) a.innerHTML = ''; }
+function closeKpiModal() { document.getElementById('kpiModal').classList.remove('open'); const a = document.getElementById('kpiModalActions'); if (a) a.innerHTML = ''; const bar = document.getElementById('kpiModalBar'); if (bar) { bar.style.display = 'none'; bar.innerHTML = ''; } }
 
 // ══ POZZETTI: card in alto + elenco verbali + Excel ═════════════════════════
 const _pozVerbali = () => _verbaliAll.filter(v => v.categoria === 'pozzetto');
@@ -3049,12 +3054,18 @@ function _pozMisuraCm(st) {
   for (const m of s.matchAll(/cm\.?\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s*cm/gi)) vals.add(parseFloat((m[1] || m[2]).replace(',', '.')));
   return vals.size === 1 ? [...vals][0] : null;
 }
-function _pozMisura(v, id) {
+// k: 'num' = numero estratto · 'miss' = NC senza numero (dato mancante) · 'na' = nessuna misura attesa (Conforme, N.A., non compilata)
+function _pozMisuraInfo(v, id) {
   const st = ((v.checklist || {}).qualita || {})[id] || {};
   const n = _pozMisuraCm(st), t = String(st.rilievo || st.nota || '').trim();
-  return n !== null
-    ? `<span class="poz-mis" title="${escA(t)}"><b>${n.toLocaleString('it-IT')}</b> cm</span>`
-    : `<span class="poz-mis" style="color:var(--muted)"${t ? ` title="${escA(t)}"` : ''}>—</span>`;
+  return { st, n, t, k: n !== null ? 'num' : st.e === 'NC' ? 'miss' : 'na' };
+}
+function _pozMisura(v, id) {
+  const { st, n, t, k } = _pozMisuraInfo(v, id);
+  if (k === 'num') return `<span class="poz-mis" title="${escA(t)}"><b>${n.toLocaleString('it-IT')}</b> cm</span>`;
+  if (k === 'miss') return `<span class="poz-mis" style="color:var(--muted)"${t ? ` title="${escA(t)}"` : ''}>—</span>`;
+  const why = st.e === 'C' ? 'Conforme: nessuna misura da rilevare' : st.e === 'NA' ? 'N.A.' + (t ? ': ' + t : '') : 'Voce non compilata: nessuna misura attesa';
+  return `<span class="poz-mis na" title="${escA(why)}">N.A.</span>`;
 }
 function _pozStats() {
   const g = {};
@@ -3062,10 +3073,55 @@ function _pozStats() {
   const keys = Object.keys(g), an = keys.filter(k => g[k].some(_isAnomaliaAperta)).length;
   return { verbali: _pozVerbali().length, totale: keys.length, anomalie: an, verificati: keys.length - an };
 }
-function openPozzettiModal() {
-  const rows = _pozVerbali().sort((a, b) => String(b.codice_verbale).localeCompare(String(a.codice_verbale)));
-  document.getElementById('kpiModalTitle').innerHTML = `Verbali pozzetti<small>${rows.length} verbal${rows.length === 1 ? 'e' : 'i'}</small>`;
-  document.getElementById('kpiModalActions').innerHTML = '<button class="kpi-modal-close" id="btnPozXlsx" onclick="exportPozzettiXlsx()">⬇ Excel</button>';
+// Filtri e ordinamento della modale "Verbali pozzetti" (barra sopra l'elenco; l'Excel esporta sempre tutti i verbali pozzetto)
+const _POZ_F0 = { q: '', impresa: '', lotto: '', esito: '', mc: '', mr: '', sort: 'cod_desc' };
+let _pozF = { ..._POZ_F0 };
+const _POZ_SORT = { cod_desc: 'Codice: più recente', cod_asc: 'Codice: più vecchio', data_desc: 'Data: più recente', data_asc: 'Data: più vecchia',
+  mc_asc: 'Misura Cliente: crescente', mc_desc: 'Misura Cliente: decrescente', mr_asc: 'Misura Retelit: crescente', mr_desc: 'Misura Retelit: decrescente' };
+const _POZ_MIS_OPT = [['', 'tutte'], ['num', 'con misura'], ['na', 'N.A.'], ['miss', 'mancante']];
+function _pozSet(k, val) { _pozF[k] = val; _pozRender(); }
+function _pozReset() { _pozF = { ..._POZ_F0 }; _pozBar(); _pozRender(); }
+function _pozBar() {
+  const all = _pozVerbali();
+  const uniq = f => [...new Set(all.map(v => String(v[f] || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it', { numeric: true }));
+  const sel = (k, label, opts) => `<select onchange="_pozSet('${k}', this.value)" title="${escA(label)}">${opts.map(([val, lab]) => `<option value="${escA(val)}"${_pozF[k] === val ? ' selected' : ''}>${esc(lab)}</option>`).join('')}</select>`;
+  const bar = document.getElementById('kpiModalBar');
+  bar.innerHTML = `<input type="search" placeholder="Cerca verbale, pozzetto, comune…" value="${escA(_pozF.q)}" oninput="_pozSet('q', this.value)">`
+    + sel('impresa', 'Impresa', [['', 'Impresa: tutte'], ...uniq('impresa').map(x => [x, x])])
+    + sel('lotto', 'Lotto', [['', 'Lotto: tutti'], ...uniq('lotto').map(x => [x, 'Lotto ' + x])])
+    + sel('esito', 'Esito', [['', 'Esito: tutti'], ['nc', 'Con NC'], ['ok', 'Senza NC']])
+    + sel('mc', 'Misura Cliente', _POZ_MIS_OPT.map(([a, b]) => [a, 'Misura Cliente: ' + b]))
+    + sel('mr', 'Misura Retelit', _POZ_MIS_OPT.map(([a, b]) => [a, 'Misura Retelit: ' + b]))
+    + sel('sort', 'Ordina', Object.entries(_POZ_SORT).map(([a, b]) => [a, 'Ordina: ' + b]))
+    + '<button type="button" class="poz-bar-reset" onclick="_pozReset()">Azzera</button>';
+  bar.style.display = '';
+}
+function _pozRender() {
+  const all = _pozVerbali(), f = _pozF, q = f.q.trim().toLowerCase();
+  const rows = all.filter(v => {
+    if (q && !`${v.codice_verbale} ${v.pozzetto} ${v.comune} ${v.tratta_id}`.toLowerCase().includes(q)) return false;
+    if (f.impresa && String(v.impresa || '').trim() !== f.impresa) return false;
+    if (f.lotto && String(v.lotto || '').trim() !== f.lotto) return false;
+    if (f.esito && (_ckStatsOf(v).nc > 0) !== (f.esito === 'nc')) return false;
+    if (f.mc && _pozMisuraInfo(v, 'POZ-03A').k !== f.mc) return false;
+    if (f.mr && _pozMisuraInfo(v, 'POZ-03B').k !== f.mr) return false;
+    return true;
+  });
+  const cod = (a, b) => String(b.codice_verbale).localeCompare(String(a.codice_verbale));
+  const [campo, dir] = f.sort.split('_'), mis = campo === 'mc' || campo === 'mr';
+  const key = v => campo === 'data' ? _soprDateISO(v.data_sopralluogo) : campo === 'cod' ? String(v.codice_verbale) : _pozMisuraInfo(v, campo === 'mc' ? 'POZ-03A' : 'POZ-03B').n;
+  rows.sort((a, b) => {
+    const ka = key(a), kb = key(b);
+    if (mis) {   // prima i numeri; N.A. e mancanti sempre in fondo, qualunque sia la direzione
+      if (ka === null && kb === null) return cod(a, b);
+      if (ka === null) return 1;
+      if (kb === null) return -1;
+      return (dir === 'asc' ? ka - kb : kb - ka) || cod(a, b);
+    }
+    const c = String(ka).localeCompare(String(kb));
+    return (dir === 'asc' ? c : -c) || cod(a, b);
+  });
+  document.getElementById('kpiModalTitle').innerHTML = `Verbali pozzetti<small>${rows.length === all.length ? '' : rows.length + ' di '}${all.length} verbal${all.length === 1 ? 'e' : 'i'}</small>`;
   const head = '<div class="km-row poz head"><span>Verbale</span><span>Pozzetto</span><span>Comune</span><span>Esito</span><span>Misura Cliente</span><span>Misura Retelit</span><span></span></div>';
   document.getElementById('kpiModalBody').innerHTML = rows.length ? head + rows.map(v => {
     const st = _ckStatsOf(v);
@@ -3077,7 +3133,13 @@ function openPozzettiModal() {
       ${_pozMisura(v, 'POZ-03A')}${_pozMisura(v, 'POZ-03B')}
       <button class="btn-poz-prev" onclick="_kpiPick('${v._id}')">Anteprima</button>
     </div>`;
-  }).join('') : '<div style="padding:22px 0;text-align:center;color:var(--muted);font-size:12px">Nessun verbale pozzetto.</div>';
+  }).join('') : `<div style="padding:22px 0;text-align:center;color:var(--muted);font-size:12px">${all.length ? 'Nessun verbale con questi filtri.' : 'Nessun verbale pozzetto.'}</div>`;
+}
+function openPozzettiModal() {
+  _pozF = { ..._POZ_F0 };
+  document.getElementById('kpiModalActions').innerHTML = '<button class="kpi-modal-close" id="btnPozXlsx" onclick="exportPozzettiXlsx()">⬇ Excel</button>';
+  _pozBar();
+  _pozRender();
   document.getElementById('kpiModal').classList.add('open');
 }
 async function exportPozzettiXlsx() {
