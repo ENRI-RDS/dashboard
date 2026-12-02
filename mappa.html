@@ -1434,8 +1434,11 @@ function updateLegend(mode) {
     leg.innerHTML += `
       <div style="border-top:1px solid var(--border);margin-top:6px;padding-top:6px">
         <div class="legend-title">Pozzetti</div>
-        ${Object.entries(POZZ_TIPI).map(([tipo, c]) =>
-          `<div class="legend-item"><div class="legend-dot" style="background:${c};border:1.5px solid #fff;box-shadow:0 0 0 1px ${c}66"></div>${tipo.replace('x', '×')}</div>`).join('')}
+        <div style="display:flex;gap:4px;margin:4px 0 6px;flex-wrap:wrap">${Object.entries(_POZZ_MODES).map(([k, l]) =>
+          `<button type="button" onclick="setPozzMode('${k}')" style="font:inherit;font-size:10px;padding:2px 7px;border-radius:6px;cursor:pointer;border:1px solid ${_pozzMode === k ? '#043F75' : 'var(--border2)'};background:${_pozzMode === k ? '#043F75' : 'transparent'};color:${_pozzMode === k ? '#fff' : 'var(--text)'}">${l}</button>`).join('')}</div>
+        ${(_pozzMode === 'qualita' ? Object.entries(POZZ_QUALITA) : _pozzMode === 'realizzazione' ? Object.entries(POZZ_REALIZ)
+            : Object.entries(POZZ_TIPI).map(([t, c]) => [t.replace('x', '×'), c])).map(([lab, c]) =>
+          `<div class="legend-item"><div class="legend-dot" style="background:${c};border:1.5px solid #fff;box-shadow:0 0 0 1px ${c}66"></div>${lab}</div>`).join('')}
       </div>`;
   }
 }
@@ -2789,7 +2792,7 @@ function _pozzCtx(f, layer) {
 }
 
 function _pozzPopupHtml(f, layer) {
-  const p = f.properties || {}, ll = layer.getLatLng(), ctx = _pozzCtx(f, layer), C = _pozzColor(p.Tipo);
+  const p = f.properties || {}, ll = layer.getLatLng(), ctx = _pozzCtx(f, layer), C = _pozzFill(p);
   const lab = _pozzLabel(p), impresa = IMPRESE[p.Lotto] || '';
   const gm = `https://www.google.com/maps?q=${ll.lat.toFixed(6)},${ll.lng.toFixed(6)}`;
   const fld = (l, v) => `<div class="popup-field"><span class="popup-field-label">${l}</span><span class="popup-field-val" style="font-size:11px">${v ? _pozzEsc(v) : '—'}</span></div>`;
@@ -2810,7 +2813,7 @@ function _pozzPopupHtml(f, layer) {
     </div>
     <div class="popup-body-left" style="padding:8px 14px">
       <div class="popup-grid" style="grid-template-columns:1fr 1fr">
-        ${fld('Lotto', p.Lotto)}${fld('Comune', ctx.comune)}${fld('Impresa', impresa)}${fld('Tipo', p.Tipo)}
+        ${fld('Lotto', p.Lotto)}${fld('Comune', ctx.comune)}${fld('Impresa', impresa)}${fld('Tipo', p.Tipo)}${fld('Realizzazione', p.Stato_realizzazione)}${fld('Qualità', p.Stato_qualita)}
         <div class="popup-field full"><span class="popup-field-label">Codice</span><span class="popup-field-val" style="font-size:11px">${p.codice ? _pozzEsc(p.codice) : '—'}</span></div>
       </div>
       <div class="popup-section" style="margin-top:6px">
@@ -2859,6 +2862,23 @@ let pozzettiLoaded = false;
 const POZZETTI_COLOR = '#043F75';
 const POZZ_TIPI = { '125x80': '#043F75', '224x124': '#B5179E' };   // colore per tipologia (legenda + marker + popup)
 const _pozzColor = tipo => POZZ_TIPI[String(tipo || '').trim()] || POZZETTI_COLOR;
+// Colora per: tipo | qualita | realizzazione (Stato_qualita / Stato_realizzazione aggiornati dai verbali, voce POZ-03A)
+let _pozzMode = 'tipo';
+const POZZ_QUALITA = { 'da verificare': '#6B7685', 'approvato': '#1E9E6A', 'verificato con NC': '#C0392B' };   // colori semantici di stato
+const POZZ_REALIZ  = { 'progettato': '#9AA5B1', 'realizzato': '#043F75' };
+const _POZZ_MODES  = { tipo: 'Tipo', qualita: 'Qualità', realizzazione: 'Realizzazione' };
+const _pozzFill = p => {
+  p = p || {};
+  if (_pozzMode === 'qualita') return POZZ_QUALITA[p.Stato_qualita] || '#6B7685';
+  if (_pozzMode === 'realizzazione') return POZZ_REALIZ[p.Stato_realizzazione] || '#9AA5B1';
+  return _pozzColor(p.Tipo);
+};
+function setPozzMode(m) {
+  if (!_POZZ_MODES[m]) return;
+  _pozzMode = m;
+  if (pozzettiLayer) pozzettiLayer.eachLayer(l => l.setStyle({ fillColor: _pozzFill(l.feature && l.feature.properties) }));
+  updateLegend(currentViewMode);
+}
 const _pozzR = () => { const z = map.getZoom(); return z < 12 ? 5 : (z < 15 ? 8 : 12); };   // più grandi per facilitare la selezione (area cliccabile = raggio + tolleranza canvas)
 
 async function loadPozzetti() {
@@ -2868,7 +2888,7 @@ async function loadPozzetti() {
     const geojson = await fetchWithSWR('pozzetti_merged.geojson', { isJson: true, direct: true });
     const esc = v => String(v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
     pozzettiLayer = L.geoJSON(geojson, {
-      pointToLayer: (f, ll) => L.circleMarker(ll, { renderer: mainRenderer, radius: _pozzR(), color: '#fff', weight: 1.5, fillColor: _pozzColor(f.properties && f.properties.Tipo), fillOpacity: 0.9 }),
+      pointToLayer: (f, ll) => L.circleMarker(ll, { renderer: mainRenderer, radius: _pozzR(), color: '#fff', weight: 1.5, fillColor: _pozzFill(f.properties), fillOpacity: 0.9 }),
       onEachFeature: (f, layer) => {
         layer.bindPopup(() => _pozzPopupHtml(f, layer), { maxWidth: 300 });
         layer.on('popupopen', () => _pozzLoadVerbali(f, layer));
