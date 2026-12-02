@@ -233,6 +233,7 @@
         <input type="file" id="file" accept=".xlsx,.xls,.csv,.geojson,.json" data-testid="file-input">
       </div>
       <button type="submit" class="btn btn-xs" id="submitBtn" data-testid="upload-btn" style="flex:0 0 auto">Carica</button>
+      <button type="button" class="btn btn-xs" id="pozStatiBtn" onclick="ricalcolaStatiPozzetti()" title="Ricalcola Stato qualità / realizzazione dei pozzetti dai verbali (voce POZ-03A)" style="flex:0 0 auto">Ricalcola stati pozzetti</button>
     </form>
     <div class="msg" id="msg"></div>
   </div>
@@ -2204,6 +2205,18 @@
 
   // ──────────────────────────────────────────────────────────────────────
   // Toast (reusing msg banner)
+  async function ricalcolaStatiPozzetti(){
+    const b = $('pozStatiBtn'); b.disabled = true;
+    try {
+      const d = await api('/api/pozzetti/ricalcola-stati', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ dry_run:true }) });
+      if (!d.aggiornati) { toast('Stati pozzetti già allineati (' + d.totale + ' pozzetti)'); return; }
+      const ok = await showConfirm('Ricalcola stati pozzetti', d.aggiornati + ' pozzetti su ' + d.totale + ' cambieranno stato. Verrà salvata una nuova versione di pozzetti_merged.geojson.', 'Ricalcola');
+      if (!ok) return;
+      const r = await api('/api/pozzetti/ricalcola-stati', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({}) });
+      toast(r.aggiornati + ' pozzetti aggiornati');
+    } catch (e) { toast('✗ ' + e.message, true); }
+    finally { b.disabled = false; }
+  }
   function toast(text, isErr){
     setMsg(msg, text, !isErr);
     setTimeout(() => { msg.className = 'msg'; }, 4000);
