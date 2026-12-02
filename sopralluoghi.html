@@ -2412,8 +2412,11 @@ function renderChecklist() {
         <button type="button" class="ck-b nota${noteOpen?' on':''}" onclick="toggleCkNote('${k}','${it.id}')" title="Nota">🗒 Nota</button>
       </div>
       ${st.e==='NC' ? `<div class="ck-nc-box">
-        <div style="grid-column:1/-1"><label>Rilievo / Non conformità</label>
-          <textarea oninput="setCkField('${k}','${it.id}','rilievo',this.value)">${esc(st.rilievo||'')}</textarea></div>
+        ${(it.id === 'POZ-03A' || it.id === 'POZ-03B')
+          ? `<div style="grid-column:1/-1"><label>Misura rilevata (cm)</label>
+          <input type="number" inputmode="decimal" min="0" step="any" placeholder="cm" value="${_pozMisuraCm(st) ?? ''}" oninput="setCkField('${k}','${it.id}','rilievo',this.value.trim() ? this.value.trim() + ' cm' : '')"></div>`
+          : `<div style="grid-column:1/-1"><label>Rilievo / Non conformità</label>
+          <textarea oninput="setCkField('${k}','${it.id}','rilievo',this.value)">${esc(st.rilievo||'')}</textarea></div>`}
         <div style="grid-column:1/-1"><label>Azione correttiva *</label>
           <textarea class="${_ckMiss(st.azione)}" oninput="setCkField('${k}','${it.id}','azione',this.value)">${esc(st.azione||'')}</textarea></div>
         <div><label>Responsabile</label>
