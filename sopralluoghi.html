@@ -476,7 +476,7 @@
   .seg-nums b{font-size:22px;font-weight:800;color:var(--accent);line-height:1.1;} .seg-nums .amber b{color:var(--warn);} .seg-nums small{font-size:10.5px;color:var(--muted);font-weight:600;}
   @media(max-width:1300px){.row2{grid-template-columns:repeat(2,minmax(0,1fr));}}
   @media(max-width:760px){.row2{grid-template-columns:1fr;}}
-  .km-row.poz{grid-template-columns:auto .8fr 1.3fr 1.3fr auto;cursor:default;} .btn-poz-prev{background:none;border:1px solid var(--border);color:var(--accent);border-radius:8px;font-size:11px;font-weight:700;padding:4px 10px;cursor:pointer;} .btn-poz-prev:hover{border-color:var(--accent);background:var(--surface2);}
+  .km-row.poz{grid-template-columns:auto .7fr 1.1fr 1.1fr 1.25fr 1.25fr auto;cursor:default;} .km-row.poz.head{position:sticky;top:0;z-index:1;background:var(--surface);font-size:9.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);padding:6px;} .poz-mis{font-size:11px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;min-width:0;} .poz-mis.na{color:var(--muted);font-style:italic;} .btn-poz-prev{background:none;border:1px solid var(--border);color:var(--accent);border-radius:8px;font-size:11px;font-weight:700;padding:4px 10px;cursor:pointer;} .btn-poz-prev:hover{border-color:var(--accent);background:var(--surface2);}
   
   .w-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px 18px;box-shadow:var(--sh-sm);min-height:180px;}
   .w-title{font-weight:800;font-size:13px;color:var(--accent);margin-bottom:12px;}
@@ -3041,6 +3041,21 @@ function closeKpiModal() { document.getElementById('kpiModal').classList.remove(
 
 // ══ POZZETTI: card in alto + elenco verbali + Excel ═════════════════════════
 const _pozVerbali = () => _verbaliAll.filter(v => v.categoria === 'pozzetto');
+// Misura rilevata: SOLO il numero in cm, estratto dal testo del campo Rilievo (in mancanza Nota) di POZ-03A (Cliente) / POZ-03B (Retelit).
+// Conta solo il numero legato a «cm» (le sigle tipo 125x80 sono ignorate); nessun numero o più numeri diversi → vuoto. Stessa logica di _misura_cm (server.py).
+function _pozMisuraCm(st) {
+  const s = String((st && (st.rilievo || st.nota)) || '').replace(/\d+\s*[x×]\s*\d+(\s*[x×]\s*\d+)?/gi, ' ');
+  const vals = new Set();
+  for (const m of s.matchAll(/cm\.?\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s*cm/gi)) vals.add(parseFloat((m[1] || m[2]).replace(',', '.')));
+  return vals.size === 1 ? [...vals][0] : null;
+}
+function _pozMisura(v, id) {
+  const st = ((v.checklist || {}).qualita || {})[id] || {};
+  const n = _pozMisuraCm(st), t = String(st.rilievo || st.nota || '').trim();
+  return n !== null
+    ? `<span class="poz-mis" title="${escA(t)}"><b>${n.toLocaleString('it-IT')}</b> cm</span>`
+    : `<span class="poz-mis" style="color:var(--muted)"${t ? ` title="${escA(t)}"` : ''}>—</span>`;
+}
 function _pozStats() {
   const g = {};
   _pozVerbali().forEach(v => { const k = String(v.pozzetto || v.codice_verbale).trim().toUpperCase(); (g[k] = g[k] || []).push(v); });
@@ -3051,13 +3066,15 @@ function openPozzettiModal() {
   const rows = _pozVerbali().sort((a, b) => String(b.codice_verbale).localeCompare(String(a.codice_verbale)));
   document.getElementById('kpiModalTitle').innerHTML = `Verbali pozzetti<small>${rows.length} verbal${rows.length === 1 ? 'e' : 'i'}</small>`;
   document.getElementById('kpiModalActions').innerHTML = '<button class="kpi-modal-close" id="btnPozXlsx" onclick="exportPozzettiXlsx()">⬇ Excel</button>';
-  document.getElementById('kpiModalBody').innerHTML = rows.length ? rows.map(v => {
+  const head = '<div class="km-row poz head"><span>Verbale</span><span>Pozzetto</span><span>Comune</span><span>Esito</span><span>Misura Cliente</span><span>Misura Retelit</span><span></span></div>';
+  document.getElementById('kpiModalBody').innerHTML = rows.length ? head + rows.map(v => {
     const st = _ckStatsOf(v);
     return `<div class="km-row poz">
       <span class="vr-codice">${esc(v.codice_verbale)}</span>
       <span>${esc(v.pozzetto || '—')}<small>${_soprDateDisplay(v.data_sopralluogo)}</small></span>
       <span>${esc(v.comune || '—')}<small>${esc(v.tratta_id || '—')} · ${esc(v.lotto || '—')}</small></span>
       <span>${_statoChip(v.esito)}${st.nc ? `<span class="ck-chip nc">${st.nc} NC</span>` : ''}<small>${esc(v.impresa || '—')}</small></span>
+      ${_pozMisura(v, 'POZ-03A')}${_pozMisura(v, 'POZ-03B')}
       <button class="btn-poz-prev" onclick="_kpiPick('${v._id}')">Anteprima</button>
     </div>`;
   }).join('') : '<div style="padding:22px 0;text-align:center;color:var(--muted);font-size:12px">Nessun verbale pozzetto.</div>';
