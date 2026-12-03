@@ -103,7 +103,6 @@ issues_skip_col = db["issues_skip"]            # NC di verbale la cui issue è s
 agenda_col = db["agenda"]                      # appuntamenti richiesti/programmati dagli enti
 agenda_delreq_col = db["agenda_richieste_eliminazione"]  # richieste di eliminazione appuntamento (da approvare)
 pol_conv_dates_col = db["pol_conv_dates"]      # prima data in cui CONVENZIONE/POLIZZA è comparsa per una pratica
-access_logs_col = db["access_logs"]            # log accessi (ex-JSONBin) — un documento per binId, {utenti:[...], accessi:[...]}
 gantt_overrides_col = db["gantt_overrides"]    # override manuali riga Gantt (pct/date/label) per lotto, indip. da invii impresa
 gantt_rates_col = db["gantt_rates"]            # regole tasso scavo (m/giorno) per scope: "global" | "lotto:<ID>" | "impresa:<NOME>" | "pratica:<CODICE>"
 concomitanza_col = db["concomitanza"]          # tratte con lavorazione aggiuntiva concomitante (es. ENRI-QTS, tubo aggiuntivo), keyed per TRATTA_ID
@@ -1009,35 +1008,6 @@ async def auth_login(payload: dict):
 async def auth_verify(sess: dict = Depends(_require_session)):
     """Verifica token di sessione e restituisce nome+ruolo — usato da index.html per la rivalidazione silenziosa."""
     return {"ok": True, "nome": sess["nome"], "ruolo": sess.get("ruolo", "user")}
-
-
-@app.post("/api/logs/get")
-async def logs_get(payload: dict, sess: dict = Depends(_require_session)):
-    """Log accessi — letto da MongoDB (access_logs). JSONBin/Apps Script non più usati per questo."""
-    bin_id = (payload or {}).get("binId", "")
-    doc = await access_logs_col.find_one({"_id": bin_id}) or {}
-    return {"record": {
-        "utenti":  doc.get("utenti", []),
-        "accessi": doc.get("accessi", []),
-    }}
-
-
-@app.post("/api/logs/put")
-async def logs_put(payload: dict, sess: dict = Depends(_require_session)):
-    """Log accessi — scritto su MongoDB (access_logs). JSONBin/Apps Script non più usati per questo."""
-    bin_id = (payload or {}).get("binId", "")
-    data   = (payload or {}).get("data") or {}
-    if not bin_id:
-        raise HTTPException(400, "binId mancante")
-    await access_logs_col.update_one(
-        {"_id": bin_id},
-        {"$set": {
-            "utenti":  data.get("utenti", []),
-            "accessi": data.get("accessi", []),
-        }},
-        upsert=True,
-    )
-    return {"ok": True}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
