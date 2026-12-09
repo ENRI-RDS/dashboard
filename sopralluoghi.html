@@ -2058,9 +2058,15 @@ function _renderPreview(v) {
     const ncs = _ckAllItems(v).filter(x => x.e === 'NC');
     pane = `<div class="pv-sec">Anomalie</div>` + (ncs.length ? ncs.map(_pvCkItemHtml).join('') : '<div class="preview-empty">Nessuna non conformità rilevata.</div>');
   } else if (_pvTab === 'foto') {
+    const canAddFoto = ['dl', 'admin', 'admin2'].includes((localStorage.getItem('_enri_role') || '').toLowerCase());
+    const room = MAX_FOTO - urls.length;
     pane = `<div class="pv-sec">Foto allegate</div>` + (urls.length
       ? `<div class="preview-photos pv-photos">${urls.map(u => `<a href="${u}" target="_blank" rel="noopener"><img src="${u}" loading="lazy"></a>`).join('')}</div>`
-      : '<div class="preview-empty">Nessuna foto allegata.</div>');
+      : '<div class="preview-empty">Nessuna foto allegata.</div>')
+      + (canAddFoto ? (room > 0
+        ? `<div class="foto-upload-area" style="margin-top:10px"><input type="file" id="pvFotoInput" accept="image/*" multiple onchange="addFotoToVerbale('${v._id}', this)">
+             <div class="foto-upload-text"><span>Aggiungi foto</span> a questo verbale · ancora ${room} (max ${MAX_FOTO})</div></div>`
+        : `<div class="foto-count">${MAX_FOTO}/${MAX_FOTO} · massimo raggiunto</div>`) : '');
   } else {
     pane = `<div class="pv-sec">Informazioni generali</div>
       <div class="pv-kv"><span>Stato</span><span>${_esitoPill(v)}</span></div>
@@ -2081,6 +2087,55 @@ function _renderPreview(v) {
       <div class="pv-tabs">${tabs.map(([k, l]) => `<button class="pv-tab ${_pvTab === k ? 'on' : ''}" onclick="_setPvTab('${k}')">${l}</button>`).join('')}</div>
       ${pane}
     </div>`;
+}
+
+// Aggiunta foto a verbale già salvato (DL/admin): stessa compressione di handleFoto, invio a POST /api/sopralluoghi/{id}/foto
+function _fotoCompress(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Lettura file non riuscita'));
+    reader.onload = e => {
+      const img = new Image();
+      img.onerror = () => reject(new Error(file.name + ': immagine non valida'));
+      img.onload = () => {
+        let dataUrl = e.target.result;
+        try {
+          const w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, FOTO_MAX_PX / Math.max(w, h));
+          if (k < 1 || file.size > FOTO_SKIP_BYTES) {
+            const cv = document.createElement('canvas'); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+            const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
+            const out = cv.toDataURL('image/jpeg', FOTO_QUALITY);
+            if (out.length < dataUrl.length) dataUrl = out;
+          }
+        } catch (err) { console.warn('Compressione foto non riuscita, uso originale:', err); }
+        resolve({ dataUrl, name: file.name });
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+async function addFotoToVerbale(id, input) {
+  const files = Array.from(input.files || []);
+  input.value = '';
+  if (!files.length) return;
+  const v = _verbaliAll.find(x => x._id === id);
+  const n = v ? String(Array.isArray(v.foto_urls) ? v.foto_urls.join(',') : (v.foto_urls || '')).split(',').filter(u => u.trim()).length : 0;
+  if (files.length > MAX_FOTO - n) { showToast(`✗ Puoi aggiungere ancora ${MAX_FOTO - n} foto (max ${MAX_FOTO})`); return; }
+  showToast('Caricamento foto…');
+  try {
+    const foto = await Promise.all(files.map(_fotoCompress));
+    const apiBase = (window.ENRI && window.ENRI.apiBase) || localStorage.getItem('enri_api_base') || '';
+    const token = localStorage.getItem('_enri_session') || '';
+    const res = await fetch(apiBase + '/api/sopralluoghi/' + id + '/foto', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-session-token': token }, body: JSON.stringify({ foto }) });
+    if (!res.ok) { let det = ''; try { det = (await res.json()).detail || ''; } catch (_) {} throw new Error(det || ('HTTP ' + res.status)); }
+    const r = await res.json();
+    showToast(`✓ ${r.aggiunte} foto aggiunte` + (r.errori ? ` · ${r.errori} non caricate` : ''));
+    await loadVerbali();
+    _pvTab = 'foto';
+    _selectVerbale(id);
+  } catch (e) { showToast('✗ ' + e.message); }
 }
 
 let _pvTab = 'dett';
