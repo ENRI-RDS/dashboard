@@ -4824,6 +4824,68 @@ async def update_sopralluogo(sop_id: str, payload: dict, sess: dict = Depends(_r
     return {"ok": True, "changed": len(mods), **({"codice_verbale": new_code} if new_code else {}), **({"avviso": avviso} if avviso else {})}
 
 
+_SOPR_FOTO_ROLES = ("dl", "admin", "admin2")
+_SOPR_FOTO_MAX = 8
+
+
+@app.post("/api/sopralluoghi/{sop_id}/foto")
+async def add_sopralluogo_foto(sop_id: str, payload: dict, sess: dict = Depends(_require_staff_session)):
+    """Aggiunge foto a un verbale GIÀ salvato — solo DL e admin/admin2. Body: {"foto": [{"dataUrl": "data:image/jpeg;base64,..."}]}.
+    Il totale (esistenti + nuove) non può superare _SOPR_FOTO_MAX. Le foto vanno su GitHub in
+    sopralluoghi/foto/{codice_verbale}/ (numerazione continua, nessuna sovrascrittura) e gli URL si accodano a `foto_urls`."""
+    if sess.get("ruolo") not in _SOPR_FOTO_ROLES:
+        raise HTTPException(403, "L'aggiunta di foto a verbali già salvati è riservata alla Direzione Lavori")
+    try:
+        oid = ObjectId(sop_id)
+    except Exception:
+        raise HTTPException(400, "ID non valido")
+    doc = await sopralluoghi_col.find_one({"_id": oid})
+    if not doc:
+        raise HTTPException(404, "Verbale non trovato")
+    codice = str(doc.get("codice_verbale", "") or "")
+    if not codice:
+        raise HTTPException(422, "Verbale senza codice: impossibile salvare le foto")
+    esistenti = [u.strip() for u in str(doc.get("foto_urls", "") or "").split(",") if u.strip()]
+    nuove_in = (payload or {}).get("foto") or []
+    if not isinstance(nuove_in, list) or not nuove_in:
+        raise HTTPException(422, "Nessuna foto ricevuta")
+    posti = _SOPR_FOTO_MAX - len(esistenti)
+    if posti <= 0:
+        raise HTTPException(422, f"Questo verbale ha già {_SOPR_FOTO_MAX} foto (massimo raggiunto)")
+    if len(nuove_in) > posti:
+        raise HTTPException(422, f"Puoi aggiungere ancora {posti} foto (massimo {_SOPR_FOTO_MAX} per verbale)")
+    n0 = max([int(m.group(1)) for u in esistenti for m in [re.search(r"foto_(\d+)\.", u)] if m] or [0])
+    aggiunte, errori = [], 0
+    for foto in nuove_in:
+        try:
+            data_url = foto.get("dataUrl", "") if isinstance(foto, dict) else str(foto)
+            if "," not in data_url:
+                raise ValueError("data URL non valido")
+            header, b64data = data_url.split(",", 1)
+            if not header.startswith("data:image/"):
+                raise ValueError("non è un'immagine")
+            ext = "png" if "png" in header else ("webp" if "webp" in header else "jpg")
+            img_bytes = base64.b64decode(b64data)
+            n0 += 1
+            github_path = f"sopralluoghi/foto/{codice}/foto_{n0}.{ext}"
+            await _push_to_github(img_bytes, path=github_path, label=f"foto {n0} — {codice}")
+            aggiunte.append(f"https://raw.githubusercontent.com/{GITHUB_REPO}/{GITHUB_BRANCH}/{github_path}")
+        except Exception as e:
+            errori += 1
+            print(f"[sopralluoghi] aggiunta foto a {codice} fallita: {type(e).__name__}: {e}")
+    if not aggiunte:
+        raise HTTPException(502, "Caricamento foto non riuscito: riprova")
+    now = datetime.now(timezone.utc).isoformat()
+    utente = sess.get("nome", "")
+    tot = esistenti + aggiunte
+    await sopralluoghi_col.update_one({"_id": oid}, {
+        "$set": {"foto_urls": ", ".join(tot), "modificato_da": utente, "modificato_il": now},
+        "$push": {"storico_modifiche": {"ts": now, "utente": utente, "modifiche": [
+            {"campo": "Foto allegate", "da": str(len(esistenti)), "a": str(len(tot))}]}}})
+    _schedule_sopralluoghi_csv_regen(f"foto aggiunte a verbale: {codice} ({utente})")
+    return {"ok": True, "codice_verbale": codice, "foto_urls": tot, "aggiunte": len(aggiunte), "errori": errori}
+
+
 async def _issue_riallinea_priority_verbale(old_doc: dict, root_doc: dict, now: str) -> int:
     """Ricalcola la priority (`_issue_priority_nc`) delle issue aperte nate dal verbale radice `root_doc`,
     dopo una modifica della segnalazione cliente. Salta le issue la cui priority è stata cambiata A MANO
