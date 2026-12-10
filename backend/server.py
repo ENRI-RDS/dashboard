@@ -4033,12 +4033,13 @@ def _misura_cm(ck: dict, item_id: str):
 
 
 def _misura_cm_o_na(ck: dict, item_id: str):
-    """Come `_misura_cm`, ma «N.A.» se non c'è nessuna misura attesa (voce Conforme / N.A. / non compilata);
-    None (cella vuota = dato mancante) solo per le NC senza numero."""
+    """Come `_misura_cm`, ma senza numero: «Conforme» per le voci Conformi (nessuna misura registrata), «N.A.» per N.A. /
+    non compilata; None (cella vuota = dato mancante) solo per le NC senza numero."""
     m = _misura_cm(ck, item_id)
     if m is not None:
         return m
-    return None if (((ck or {}).get("qualita") or {}).get(item_id) or {}).get("e") == "NC" else "N.A."
+    e = (((ck or {}).get("qualita") or {}).get(item_id) or {}).get("e")
+    return None if e == "NC" else ("Conforme" if e == "C" else "N.A.")
 
 
 async def _issue_misura_map(items: list) -> dict:
@@ -4826,6 +4827,82 @@ async def update_sopralluogo(sop_id: str, payload: dict, sess: dict = Depends(_r
 
 _SOPR_FOTO_ROLES = ("dl", "admin", "admin2")
 _SOPR_FOTO_MAX = 8
+_RE_FOTO_GH_PATH = re.compile(r"^sopralluoghi/foto/[A-Za-z0-9._-]+/foto_\d+\.(?:jpg|png|webp)$")
+
+
+async def _delete_from_github(path: str, label: str = "") -> bool:
+    """Elimina un file dal repo GitHub (API contents, serve lo sha). True se il file non c'è più (anche se era già assente),
+    False se l'eliminazione non è riuscita (token mancante, errore API)."""
+    token = os.environ.get("GITHUB_TOKEN")
+    if not token:
+        print("[GitHub] GITHUB_TOKEN non impostato — impossibile eliminare", path)
+        return False
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+    url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{path}"
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            for tentativo in range(1, 4):
+                r = await client.get(url, headers=headers, params={"ref": GITHUB_BRANCH})
+                if r.status_code == 404:
+                    return True   # già assente
+                if r.status_code != 200:
+                    print(f"[GitHub] GET {path} → {r.status_code}: {r.text[:200]}")
+                    return False
+                resp = await client.request("DELETE", url, headers=headers, json={
+                    "message": f"Elimina {label or path} [skip ci]", "sha": r.json().get("sha"), "branch": GITHUB_BRANCH})
+                if resp.status_code == 200:
+                    print(f"[GitHub] {label or path} eliminato dal branch {GITHUB_BRANCH}")
+                    return True
+                if resp.status_code == 404:
+                    return True   # sparito nel frattempo
+                if resp.status_code == 409 and tentativo < 3:
+                    await asyncio.sleep(1)
+                    continue
+                print(f"[GitHub] DELETE {path} → {resp.status_code}: {resp.text[:200]}")
+                return False
+    except Exception as e:
+        print(f"[GitHub] eliminazione {path} fallita: {type(e).__name__}: {e}")
+    return False
+
+
+@app.post("/api/sopralluoghi/{sop_id}/foto/elimina")
+async def delete_sopralluogo_foto(sop_id: str, payload: dict, sess: dict = Depends(_require_staff_session)):
+    """Elimina UNA foto da un verbale già salvato — solo DL e admin/admin2. Body: {"url": "<url come in foto_urls>"}.
+    Prima si elimina il file da GitHub (sopralluoghi/foto/{codice}/foto_N.ext): se fallisce non si tocca nulla; poi l'URL
+    viene tolto da `foto_urls` su Mongo (con riga nello storico). Se lo stesso URL è usato da un altro verbale il file su
+    GitHub resta e si scollega solo da questo."""
+    if sess.get("ruolo") not in _SOPR_FOTO_ROLES:
+        raise HTTPException(403, "L'eliminazione di foto da verbali già salvati è riservata alla Direzione Lavori")
+    try:
+        oid = ObjectId(sop_id)
+    except Exception:
+        raise HTTPException(400, "ID non valido")
+    doc = await sopralluoghi_col.find_one({"_id": oid})
+    if not doc:
+        raise HTTPException(404, "Verbale non trovato")
+    url = str((payload or {}).get("url", "") or "").strip()
+    esistenti = [u.strip() for u in str(doc.get("foto_urls", "") or "").split(",") if u.strip()]
+    if not url or url not in esistenti:
+        raise HTTPException(404, "Foto non trovata in questo verbale")
+    codice = str(doc.get("codice_verbale", "") or "")
+    prefisso = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{GITHUB_BRANCH}/"
+    gh_path = url[len(prefisso):] if url.startswith(prefisso) else ""
+    condivisa = bool(gh_path) and await sopralluoghi_col.count_documents(
+        {"_id": {"$ne": oid}, "foto_urls": {"$regex": re.escape(url)}}) > 0
+    git_ok = None
+    if gh_path and _RE_FOTO_GH_PATH.match(gh_path) and not condivisa:
+        git_ok = await _delete_from_github(gh_path, f"foto {codice}")
+        if not git_ok:
+            raise HTTPException(502, "Eliminazione della foto da GitHub non riuscita: nulla è stato modificato, riprova")
+    now = datetime.now(timezone.utc).isoformat()
+    utente = sess.get("nome", "")
+    resto = [u for u in esistenti if u != url]
+    await sopralluoghi_col.update_one({"_id": oid}, {
+        "$set": {"foto_urls": ", ".join(resto), "modificato_da": utente, "modificato_il": now},
+        "$push": {"storico_modifiche": {"ts": now, "utente": utente, "modifiche": [
+            {"campo": "Foto allegate", "da": str(len(esistenti)), "a": str(len(resto))}]}}})
+    _schedule_sopralluoghi_csv_regen(f"foto eliminata da verbale: {codice} ({utente})")
+    return {"ok": True, "codice_verbale": codice, "foto_urls": resto, "github_eliminata": bool(git_ok), "condivisa": condivisa}
 
 
 @app.post("/api/sopralluoghi/{sop_id}/foto")
