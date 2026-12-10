@@ -303,6 +303,8 @@
     letter-spacing:.08em; color:var(--muted); padding:9px 10px; border-bottom:1px solid var(--border);
     font-family:var(--font-display); text-align:left; white-space:normal; line-height:1.35;
   }
+  .cant-table.compact td { padding:8px 6px; }
+  .cant-table.compact thead th { padding:8px 6px; }
   .cant-table tbody tr { transition:background .1s; }
   .cant-table tbody tr:hover td { background:var(--surface2); }
   .cant-table td { font-size:12px; padding:9px 12px; border-bottom:1px solid var(--border); color:var(--text2); vertical-align:middle; }
@@ -1235,7 +1237,7 @@ function _registroFilterLabel(r) {
 
 // ── VARIAZIONI vs ultimo SAL / settimana precedente ──────────────────────────
 // Scavi: somma dei log giornalieri (GET /api/cantieri/scavi-recenti) con data > data di riferimento.
-// Permessi: confronto con lo snapshot giornaliero (POST/GET /api/permessi-snapshot), disponibile dal giorno del primo salvataggio.
+// Permessi: storico giornaliero ricostruito dal Master (DATA_APPROVAZIONE) via GET /api/permessi-storico.
 let SCAVI_RECENTI = [], SCAVI_BY_K = {}, SCAVI_OK = false;
 let PERM_SNAPS = [];
 let _cmpOpen = null;
@@ -1278,7 +1280,7 @@ function _cmpBarHtml(imprese) {
     const u = [...new Set((imprese || []).filter(Boolean))];
     note = 'Ultimo SAL: ' + (u.map(i => i + ' ' + (fmtD(_refDate(i, 'sal')) || '').slice(0, 5)).join(' · ') || '—') + ' · permessi di cluster: ultimi 7 giorni';
   }
-  if (!PERM_SNAPS.length) note += ' · storico permessi in raccolta da oggi';
+  if (!PERM_SNAPS.length) note += ' · storico permessi non disponibile';
   return `<div class="cmp-bar"><span class="cmp-lbl">Confronto</span>
     <select class="cmp-sel" onchange="_setCmpMode(this.value)">
       <option value="sal"${CMP_MODE === 'sal' ? ' selected' : ''}>Ultimo SAL (per impresa)</option>
@@ -1290,21 +1292,6 @@ function _setCmpMode(m) {
   try { localStorage.setItem('scaviCmpMode', CMP_MODE); } catch (e) {}
   if (_cmpOpen && _cmpOpen.t === 'c') openModalCluster(_cmpOpen.a);
   else if (_cmpOpen && _cmpOpen.t === 'l') openModalLotto(_cmpOpen.a);
-}
-function _postPermessiSnapshot() {
-  try {
-    const oggi = _isoLocal(new Date());
-    if (localStorage.getItem('permSnapDay') === oggi || !Object.keys(PERMESSI).length) return;
-    const lotti = {}, cluster = {};
-    Object.entries(PERMESSI).forEach(([id, v]) => { lotti[id] = { statiMap: v.statiMap, totale: v.totale }; });
-    Object.entries(CLUSTER_PERMESSI).forEach(([cl, v]) => { cluster[cl] = { statiMap: v.statiMap, totale: v.totale }; });
-    const apiBase = (window.ENRI && window.ENRI.apiBase) || localStorage.getItem('enri_api_base') || '';
-    fetch(apiBase + '/api/permessi-snapshot', { method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-session-token': localStorage.getItem('_enri_session') || '' },
-      body: JSON.stringify({ lotti, cluster }) })
-      .then(r => { if (r.ok) localStorage.setItem('permSnapDay', oggi); })
-      .catch(e => console.warn('[ENRI] snapshot permessi non salvato:', e));
-  } catch (e) { console.warn('[ENRI] snapshot permessi:', e); }
 }
 async function _loadVariazioni() {
   const apiBase = (window.ENRI && window.ENRI.apiBase) || localStorage.getItem('enri_api_base') || '';
@@ -1318,7 +1305,7 @@ async function _loadVariazioni() {
     SCAVI_OK = true;
   } catch (e) { SCAVI_OK = false; console.warn('[ENRI] scavi-recenti non disponibile:', e.message); }
   try {
-    const r = await fetch(apiBase + '/api/permessi-snapshot?giorni=30', opt);
+    const r = await fetch(apiBase + '/api/permessi-storico?giorni=21', opt);
     if (!r.ok) throw new Error('HTTP ' + r.status);
     PERM_SNAPS = (await r.json()).snapshots || [];
   } catch (e) { PERM_SNAPS = []; console.warn('[ENRI] snapshot permessi non disponibili:', e.message); }
@@ -1328,7 +1315,6 @@ async function _loadVariazioni() {
 
 async function _loadAndRenderAll() {
   await _loadPermessi();   // deve completare prima: _loadCantieri legge PERMESSI
-  _postPermessiSnapshot();
   await Promise.all([_loadCantieri(), _loadVariazioni()]);
   _renderAll();
 }
@@ -1477,7 +1463,7 @@ function _cantieriTableHtml(rows, opts) {
   if (!rows.length) return `<div style="text-align:center;color:var(--muted);padding:24px">Nessun cantiere.</div>`;
   return `
     <div style="overflow-x:auto;margin-top:12px">
-      <table class="cant-table">
+      <table class="cant-table${opts && opts.delta ? ' compact' : ''}">
         <thead>
           <tr>
             <th>Cod. Cantiere</th><th>Pratica</th><th>Ente</th><th>Lotto</th><th>Cluster</th>
@@ -2659,6 +2645,7 @@ function openModalLotto(r) {
       <div class="modal-stat">
         <span class="modal-stat-lbl">Totale lotto</span>
         <span class="modal-stat-val">${fmt(r.metri)} m</span>
+        ${_dltHtml(_pSe ? r.permessiTot - _pSe.totale : null, 'm')}
       </div>
       <div class="modal-stat">
         <span class="modal-stat-lbl">✓ Permessi ottenuti</span>
@@ -2787,6 +2774,7 @@ function openModalCluster(cl) {
       <div class="modal-stat">
         <span class="modal-stat-lbl">Totale cluster</span>
         <span class="modal-stat-val">${fmt(totMetri)} m</span>
+        ${_dltHtml(_pSe ? totMetri - _pSe.totale : null, 'm')}
       </div>
       <div class="modal-stat">
         <span class="modal-stat-lbl">✓ Permessi ottenuti</span>
@@ -2899,7 +2887,7 @@ function closeModalCluster(e) {
 
 <!-- Modal Dettaglio Lotto -->
 <div class="modal-overlay" id="modalLottoOverlay" onclick="closeModalLotto(event)">
-  <div class="modal" style="width:1420px;max-width:98vw">
+  <div class="modal" style="width:1600px;max-width:98vw;padding:24px 22px">
     <div class="modal-title">
       <span id="modalLottoTitle">Lotto —</span>
       <button class="modal-close" onclick="closeModalLotto()">×</button>
@@ -2910,7 +2898,7 @@ function closeModalCluster(e) {
 
 <!-- Modal Dettaglio Cluster -->
 <div class="modal-overlay" id="modalClusterOverlay" onclick="closeModalCluster(event)">
-  <div class="modal" style="width:1420px;max-width:98vw">
+  <div class="modal" style="width:1600px;max-width:98vw;padding:24px 22px">
     <div class="modal-title">
       <span id="modalClusterTitle">Cluster —</span>
       <button class="modal-close" onclick="closeModalCluster()">×</button>
