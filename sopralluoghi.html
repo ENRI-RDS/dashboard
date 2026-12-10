@@ -3125,7 +3125,7 @@ function _pozRender() {
       <span>${esc(v.comune || '—')}<small>${esc(v.tratta_id || '—')} · ${esc(v.lotto || '—')}</small></span>
       <span>${_statoChip(v.esito)}${st.nc ? `<span class="ck-chip nc">${st.nc} NC</span>` : ''}<small>${esc(v.impresa || '—')}</small></span>
       ${_pozMisura(v, 'POZ-03A')}${_pozMisura(v, 'POZ-03B')}
-      <button class="btn-poz-prev" onclick="_kpiPick('${v._id}')">Anteprima</button>
+      <button class="btn-poz-prev" onclick="_pozPick('${v._id}')">Anteprima</button>
     </div>`;
   }).join('') : `<div style="padding:22px 0;text-align:center;color:var(--muted);font-size:12px">${all.length ? 'Nessun verbale con questi filtri.' : 'Nessun verbale pozzetto.'}</div>`;
 }
@@ -3156,6 +3156,14 @@ async function exportPozzettiXlsx() {
   finally { if (btn) { btn.disabled = false; btn.innerHTML = orig; } }
 }
 
+// Anteprima dalla modale Pozzetti: oltre ad aprire il pannello, filtra l'elenco archivio sul codice del verbale e lo seleziona
+function _pozPick(id) {
+  const v = _verbaliAll.find(x => x._id === id);
+  closeKpiModal();
+  if (v) { azzeraFiltri(); document.getElementById('verbali-search').value = v.codice_verbale; _currentPage = 1; applyVerbaliFilters(); }
+  _selectVerbale(id);
+  document.getElementById('preview-card')?.scrollIntoView({behavior:'smooth', block:'center'});
+}
 function _kpiPick(id) {
   closeKpiModal();
   _selectVerbale(id);   // come il click in archivio: evidenzia la riga, mostra l'errore nel pannello se l'anteprima fallisce
