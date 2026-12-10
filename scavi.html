@@ -1237,9 +1237,9 @@ function _registroFilterLabel(r) {
 
 // ── VARIAZIONI vs ultimo SAL / settimana precedente ──────────────────────────
 // Scavi: somma dei log giornalieri (GET /api/cantieri/scavi-recenti) con data > data di riferimento.
-// Permessi: storico giornaliero ricostruito dal Master (DATA_APPROVAZIONE) via GET /api/permessi-storico.
+// Permessi: eventi di ottenimento dal Master (DATA_APPROVAZIONE) via GET /api/permessi-storico.
 let SCAVI_RECENTI = [], SCAVI_BY_K = {}, SCAVI_OK = false;
-let PERM_SNAPS = [];
+let PERM_EVENTI = [], PERM_OK = false;   // eventi di ottenimento permesso dal Master: [{l: lotto, c: cluster, d: data, m: metri}]
 let _cmpOpen = null;
 let CMP_MODE = (() => { try { return localStorage.getItem('scaviCmpMode') === 'week' ? 'week' : 'sal'; } catch (e) { return 'sal'; } })();
 const SAL_DOW = { valtellina: 1, soleto: 1, sielte: 2, telebit: 2, circet: 2, sertori: 3 };   // giorno SAL per impresa (0=dom, 1=lun…)
@@ -1263,7 +1263,21 @@ function _dScaviList(list, mode) {
   if (!SCAVI_OK) return null;
   return list.reduce((s, r) => s + _dScavi(r, mode), 0);
 }
-function _snapAt(refIso) { let sn = null; for (const x of PERM_SNAPS) if (x.data <= refIso) sn = x; return sn; }
+// Permessi ottenuti (metri) dopo la data di riferimento — da Master.csv (DATA_APPROVAZIONE). Lotto: SAL della sua impresa; cluster: ogni tratta col SAL dell'impresa del proprio lotto.
+function _dPermLotto(id, mode) {
+  if (!PERM_OK) return null;
+  const ref = _refDate(IMPRESE_PER_LOTTO[id] || '', mode);
+  return PERM_EVENTI.reduce((s, e) => s + (String(e.l) === String(id) && e.d > ref ? e.m : 0), 0);
+}
+function _dPermCluster(cl, mode) {
+  if (!PERM_OK) return null;
+  return PERM_EVENTI.reduce((s, e) => s + (String(e.c) === String(cl) && e.d > _refDate(IMPRESE_PER_LOTTO[e.l] || '', mode) ? e.m : 0), 0);
+}
+function _dPermGlobale() {
+  if (!PERM_OK) return null;
+  const ref = _refDate('', 'week');
+  return PERM_EVENTI.reduce((s, e) => s + (e.d > ref ? e.m : 0), 0);
+}
 function _dltHtml(v, unit) {
   if (v === null || v === undefined || isNaN(v)) return '<span class="dlt flat" title="Dato non ancora disponibile">—</span>';
   const dec = unit === 'pp' ? 1 : 0;
@@ -1278,9 +1292,9 @@ function _cmpBarHtml(imprese) {
   if (CMP_MODE === 'week') note = 'Variazioni dal ' + fmtD(_refDate('', 'week')) + ' (7 giorni)';
   else {
     const u = [...new Set((imprese || []).filter(Boolean))];
-    note = 'Ultimo SAL: ' + (u.map(i => i + ' ' + (fmtD(_refDate(i, 'sal')) || '').slice(0, 5)).join(' · ') || '—') + ' · permessi di cluster: ultimi 7 giorni';
+    note = 'Ultimo SAL: ' + (u.map(i => i + ' ' + (fmtD(_refDate(i, 'sal')) || '').slice(0, 5)).join(' · ') || '—');
   }
-  if (!PERM_SNAPS.length) note += ' · storico permessi non disponibile';
+  if (!PERM_OK) note += ' · storico permessi non disponibile';
   return `<div class="cmp-bar"><span class="cmp-lbl">Confronto</span>
     <select class="cmp-sel" onchange="_setCmpMode(this.value)">
       <option value="sal"${CMP_MODE === 'sal' ? ' selected' : ''}>Ultimo SAL (per impresa)</option>
@@ -1307,8 +1321,9 @@ async function _loadVariazioni() {
   try {
     const r = await fetch(apiBase + '/api/permessi-storico?giorni=21', opt);
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    PERM_SNAPS = (await r.json()).snapshots || [];
-  } catch (e) { PERM_SNAPS = []; console.warn('[ENRI] snapshot permessi non disponibili:', e.message); }
+    PERM_EVENTI = (await r.json()).eventi || [];
+    PERM_OK = true;
+  } catch (e) { PERM_EVENTI = []; PERM_OK = false; console.warn('[ENRI] storico permessi non disponibile:', e.message); }
 }
 
 // ── RENDER ALL (chiamata dopo fetch sia permessi che cantieri) ──────────────
@@ -2043,12 +2058,8 @@ function _renderRiepilogo() {
   // variazioni vs 7 giorni (card in alto: sempre settimana precedente)
   const dS = _dScaviList(CANTIERI_RAW, 'week');
   const dPpS = dS !== null && totMetri > 0 ? dS / totMetri * 100 : null;
-  const sn = _snapAt(_refDate('', 'week'));
-  let dOttG = null, dPpG = null;
-  if (sn && sn.lotti && Object.keys(sn.lotti).length) {
-    let o = 0; Object.values(sn.lotti).forEach(v => { o += (v.statiMap && v.statiMap['OTTENUTO']) || 0; });
-    dOttG = totOttenuto - o; dPpG = totMetri > 0 ? dOttG / totMetri * 100 : null;
-  }
+  const dOttG = _dPermGlobale();
+  const dPpG = dOttG !== null && totMetri > 0 ? dOttG / totMetri * 100 : null;
   const chipS = `${_dltHtml(dS, 'm')} ${_dltHtml(dPpS, 'pp')} <span style="opacity:.8;font-size:11px">vs 7gg</span>`;
   const chipP = `${_dltHtml(dOttG, 'm')} ${_dltHtml(dPpG, 'pp')} <span style="opacity:.8;font-size:11px">vs 7gg</span>`;
   ['execDeltaScavi', 'execDeltaScaviV2'].forEach(id => { if (el(id)) el(id).innerHTML = chipS; });
@@ -2634,18 +2645,14 @@ function openModalLotto(r) {
   const _imp = IMPRESE_PER_LOTTO[r.id] || '';
   const _dmS = _dScaviList(cantieriLotto, CMP_MODE);
   const _dPpS = _dmS !== null && r.metri > 0 ? _dmS / r.metri * 100 : null;
-  const _pSnap = _snapAt(_refDate(_imp, CMP_MODE));
-  const _pSe = _pSnap && _pSnap.lotti && _pSnap.lotti[r.id];
-  const _oSe = _pSe ? ((_pSe.statiMap && _pSe.statiMap['OTTENUTO']) || 0) : 0;
-  const _dOtt = _pSe ? ottenutoM - _oSe : null;
-  const _dPpP = _pSe && _pSe.totale > 0 && r.permessiTot > 0 ? (ottenutoM / r.permessiTot - _oSe / _pSe.totale) * 100 : null;
+  const _dOtt = _dPermLotto(r.id, CMP_MODE);   // Master.csv · DATA_APPROVAZIONE, dal SAL dell'impresa del lotto
+  const _dPpP = _dOtt !== null && r.permessiTot > 0 ? _dOtt / r.permessiTot * 100 : null;
   // Header stats (stesso schema/stile del modal Cluster)
   const header = `
     <div class="modal-stat-grid">
       <div class="modal-stat">
         <span class="modal-stat-lbl">Totale lotto</span>
         <span class="modal-stat-val">${fmt(r.metri)} m</span>
-        ${_dltHtml(_pSe ? r.permessiTot - _pSe.totale : null, 'm')}
       </div>
       <div class="modal-stat">
         <span class="modal-stat-lbl">✓ Permessi ottenuti</span>
@@ -2678,7 +2685,6 @@ function openModalLotto(r) {
     </div>`;
 
   // Distribuzione permessi per stato (stesso schema del modal Cluster)
-  const _gSnap = _pSe ? buildGruppiMapPermessi(_pSe.statiMap || {}) : null;
   const gruppi = buildGruppiMapPermessi(r.permessi || {});
   let barreStato = `<div style="flex:1;min-width:0"><div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:10px">Distribuzione permessi per stato</div>`;
   ORDINE_WORKFLOW_PERMESSI.forEach(label => {
@@ -2691,7 +2697,7 @@ function openModalLotto(r) {
       <span style="flex:1"></span>
       <span class="modal-bar-pct" style="position:static;color:${g.color};text-shadow:none;width:48px;text-align:right">${pct.toFixed(1)}%</span>
       <span class="modal-bar-val">${fmt(m)} m</span>
-      <span style="margin-left:8px;min-width:78px">${_dltHtml(_gSnap ? m - (_gSnap[g.label] || 0) : null, 'm')}</span>
+      <span style="margin-left:8px;min-width:78px">${_dltHtml(_dOtt === null ? null : (g.label === 'Ottenuto' ? _dOtt : -_dOtt), 'm')}</span>
     </div>`;
   });
   barreStato += '</div>';
@@ -2758,12 +2764,9 @@ function openModalCluster(cl) {
   _cmpOpen = { t: 'c', a: cl };
   const _dmS = _dScaviList(cantieriCl, CMP_MODE);
   const _dPpS = _dmS !== null && totMetri > 0 ? _dmS / totMetri * 100 : null;
-  // permessi di cluster: non attribuibili a una sola impresa → sempre confronto a 7 giorni
-  const _pSnap = _snapAt(_refDate('', 'week'));
-  const _pSe = _pSnap && _pSnap.cluster && _pSnap.cluster[cl];
-  const _oSe = _pSe ? ((_pSe.statiMap && _pSe.statiMap['OTTENUTO']) || 0) : 0;
-  const _dOtt = _pSe ? ottenutoM - _oSe : null;
-  const _dPpP = _pSe && _pSe.totale > 0 && totMetri > 0 ? (ottenutoM / totMetri - _oSe / _pSe.totale) * 100 : null;
+  // permessi: ogni tratta col SAL dell'impresa del proprio lotto (Master.csv · DATA_APPROVAZIONE)
+  const _dOtt = _dPermCluster(cl, CMP_MODE);
+  const _dPpP = _dOtt !== null && totMetri > 0 ? _dOtt / totMetri * 100 : null;
 
   document.getElementById('modalClusterTitle').innerHTML =
     `<span style="background:${clCol}18;color:${clCol};border:1px solid ${clCol}40;border-radius:6px;padding:2px 10px;font-size:13px;font-weight:700;font-family:var(--font-mono);margin-right:10px">${cl}</span>Cluster ${cl}`;
@@ -2774,7 +2777,6 @@ function openModalCluster(cl) {
       <div class="modal-stat">
         <span class="modal-stat-lbl">Totale cluster</span>
         <span class="modal-stat-val">${fmt(totMetri)} m</span>
-        ${_dltHtml(_pSe ? totMetri - _pSe.totale : null, 'm')}
       </div>
       <div class="modal-stat">
         <span class="modal-stat-lbl">✓ Permessi ottenuti</span>
@@ -2807,7 +2809,6 @@ function openModalCluster(cl) {
     </div>`;
 
   // Barre per stato permesso (aggregato cluster, da CLUSTER_PERMESSI — corretto per tratta)
-  const _gSnap = _pSe ? buildGruppiMapPermessi(_pSe.statiMap || {}) : null;
   const gruppi = buildGruppiMapPermessi(cd.statiMap);
   let barreStato = `<div style="flex:1;min-width:0"><div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:10px">Distribuzione permessi per stato</div>`;
   ORDINE_WORKFLOW_PERMESSI.forEach(label => {
@@ -2820,7 +2821,7 @@ function openModalCluster(cl) {
       <span style="flex:1"></span>
       <span class="modal-bar-pct" style="position:static;color:${g.color};text-shadow:none;width:48px;text-align:right">${pct.toFixed(1)}%</span>
       <span class="modal-bar-val">${fmt(m)} m</span>
-      <span style="margin-left:8px;min-width:78px">${_dltHtml(_gSnap ? m - (_gSnap[g.label] || 0) : null, 'm')}</span>
+      <span style="margin-left:8px;min-width:78px">${_dltHtml(_dOtt === null ? null : (g.label === 'Ottenuto' ? _dOtt : -_dOtt), 'm')}</span>
     </div>`;
   });
   barreStato += '</div>';
@@ -2847,11 +2848,9 @@ function openModalCluster(cl) {
     const _imp = IMPRESE_PER_LOTTO[r.id] || '';
     const _dm = _dScaviList(_lc, CMP_MODE);
     const _dpp = _dm !== null && r.metri > 0 ? _dm / r.metri * 100 : null;
-    const _ls = _snapAt(_refDate(_imp, CMP_MODE));
-    const _lse = _ls && _ls.lotti && _ls.lotti[r.id];
     const _pl = PERMESSI[r.id];
-    const _dpPerm = _lse && _lse.totale > 0 && _pl && _pl.totale > 0
-      ? ((_pl.statiMap['OTTENUTO'] || 0) / _pl.totale - ((_lse.statiMap && _lse.statiMap['OTTENUTO']) || 0) / _lse.totale) * 100 : null;
+    const _dpo = _dPermLotto(r.id, CMP_MODE);
+    const _dpPerm = _dpo !== null && _pl && _pl.totale > 0 ? _dpo / _pl.totale * 100 : null;
     const col = STATO_COLOR[r.stato];
     const mScav = r.scavati || 0;
     const permLotto = PERMESSI[r.id];
