@@ -97,6 +97,7 @@ _master_csv_lock = asyncio.Lock()
 _cantieri_sync_lock = asyncio.Lock()
 cantieri_col  = db["cantieri"]                  # stato cantiere per pratica di autorizzazione
 cantieri_cil_col = db["cantieri_cil"]          # Data CIL per cantiere (inserita dalla DL): collection separata, così i rebuild/reset di `cantieri` non la toccano
+permessi_snapshots_col = db["permessi_snapshots"]   # snapshot giornaliero permessi per lotto/cluster (dati dal CSV Riepilogo, calcolati dal frontend): serve alle variazioni vs settimana/SAL in scavi.html
 sopralluoghi_col = db["sopralluoghi"]          # verbali di sopralluogo
 issues_col = db["issues"]                      # registro issue/anomalie verso i System (imprese)
 issues_skip_col = db["issues_skip"]            # NC di verbale la cui issue è stata eliminata a mano: la sync non la ricrea
@@ -881,6 +882,7 @@ async def _on_startup():
     try:
         await uploads_col.create_index([("filename", 1), ("deleted_at", 1), ("uploaded_at", -1)])
         await assignments_col.create_index("nome")
+        await permessi_snapshots_col.create_index("data", unique=True)
         await pending_col.create_index([("status", 1), ("submitted_at", -1)])
         await solleciti_col.create_index([("pratica", 1), ("data_sollecito", 1)])
         await solleciti_col.create_index("tratta_id")
@@ -6765,6 +6767,55 @@ async def get_scavi_timeseries(
         out.append({"data": d["_id"]["data"], "impresa": d["_id"]["impresa"] or "N/D", "metri": round(d["metri"], 1)})
     out.sort(key=lambda x: (x["data"], x["impresa"]))
     return {"serie": out, "count": len(out)}
+
+
+@app.get("/api/cantieri/scavi-recenti")
+async def get_scavi_recenti(giorni: int = 21, sess: dict = Depends(_require_staff_session)):
+    """Metri realizzati per cantiere e giorno negli ultimi `giorni` (default 21, max 60), dai log dei cantieri.
+    Usato da scavi.html per le variazioni «vs ultimo SAL» / «vs settimana precedente» (si sommano le voci con data > data di riferimento).
+    Risposta: {"righe": [{"k": cantiere_key, "d": "AAAA-MM-GG", "m": metri, "i": impresa}], "dal": "AAAA-MM-GG"}."""
+    from datetime import timedelta
+    giorni = max(1, min(int(giorni or 21), 60))
+    dal = (datetime.now(timezone.utc) - timedelta(days=giorni)).strftime("%Y-%m-%d")
+    pipeline = [
+        {"$unwind": "$log"},
+        {"$match": {"log.metri_realizzati": {"$gt": 0}, "log.data": {"$gte": dal}}},
+        {"$group": {"_id": {"k": "$cantiere_key", "d": "$log.data"},
+                    "m": {"$sum": "$log.metri_realizzati"}, "i": {"$first": "$log.impresa"}}},
+    ]
+    righe = [{"k": d["_id"]["k"], "d": d["_id"]["d"], "m": round(d["m"], 1), "i": d.get("i") or ""}
+             async for d in cantieri_col.aggregate(pipeline)]
+    righe.sort(key=lambda x: (x["d"], x["k"] or ""))
+    return {"righe": righe, "dal": dal, "count": len(righe)}
+
+
+@app.post("/api/permessi-snapshot")
+async def save_permessi_snapshot(payload: dict, sess: dict = Depends(_require_staff_session)):
+    """Salva (una volta al giorno, la prima ricevuta vince) lo snapshot dei permessi calcolato dal frontend.
+    Body: {"lotti": {id: {"statiMap": {STATO: m}, "totale": m}}, "cluster": {cl: {...}}}. Data = giorno corrente (Europe/Rome)."""
+    from zoneinfo import ZoneInfo
+    lotti = (payload or {}).get("lotti") or {}
+    cluster = (payload or {}).get("cluster") or {}
+    if not isinstance(lotti, dict) or not isinstance(cluster, dict) or not (lotti or cluster):
+        raise HTTPException(422, "Snapshot vuoto o non valido")
+    oggi = datetime.now(ZoneInfo("Europe/Rome")).strftime("%Y-%m-%d")
+    res = await permessi_snapshots_col.update_one(
+        {"data": oggi},
+        {"$setOnInsert": {"data": oggi, "lotti": lotti, "cluster": cluster,
+                          "creato_il": datetime.now(timezone.utc).isoformat(), "creato_da": sess.get("nome", "")}},
+        upsert=True)
+    return {"ok": True, "data": oggi, "creato": bool(res.upserted_id)}
+
+
+@app.get("/api/permessi-snapshot")
+async def get_permessi_snapshots(giorni: int = 30, sess: dict = Depends(_require_staff_session)):
+    """Snapshot permessi degli ultimi `giorni` (default 30, max 90), dal più vecchio al più recente."""
+    from datetime import timedelta
+    giorni = max(1, min(int(giorni or 30), 90))
+    dal = (datetime.now(timezone.utc) - timedelta(days=giorni)).strftime("%Y-%m-%d")
+    snaps = [{"data": d["data"], "lotti": d.get("lotti", {}), "cluster": d.get("cluster", {})}
+             async for d in permessi_snapshots_col.find({"data": {"$gte": dal}}, {"_id": 0}).sort("data", 1)]
+    return {"snapshots": snaps, "count": len(snaps)}
 
 
 @app.get("/api/cantieri/{cantiere_key:path}/log")
