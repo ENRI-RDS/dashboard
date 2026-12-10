@@ -477,7 +477,7 @@
   .seg-nums b{font-size:22px;font-weight:800;color:var(--accent);line-height:1.1;} .seg-nums .amber b{color:var(--warn);} .seg-nums small{font-size:10.5px;color:var(--muted);font-weight:600;}
   @media(max-width:1300px){.row2{grid-template-columns:repeat(2,minmax(0,1fr));}}
   @media(max-width:760px){.row2{grid-template-columns:1fr;}}
-  .km-row.poz{grid-template-columns:108px .7fr 1.1fr 1.1fr 1fr 1fr 84px;cursor:default;} .km-row.poz.head{position:sticky;top:-6px;margin-top:-6px;padding-top:12px;z-index:1;background:var(--surface);font-size:9.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);padding:6px;} .poz-mis{font-size:11px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;min-width:0;} .poz-mis.na{color:var(--muted);font-weight:600;} .poz-cell{min-width:0;display:flex;flex-direction:column;gap:3px;} .km-row small.poz-nota{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-size:10.5px;line-height:1.3;color:#8A5A00;background:#FFF7E6;border-radius:5px;padding:2px 6px;}
+  .km-row.poz{grid-template-columns:108px .7fr 1.1fr 1.1fr 1fr 1fr 84px;cursor:default;} .km-row.poz.head{position:sticky;top:-6px;margin-top:-6px;padding-top:12px;z-index:1;background:var(--surface);font-size:9.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);padding:6px;} .poz-mis{font-size:11px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;min-width:0;} .poz-mis.na{color:var(--muted);font-weight:600;} .poz-mis.ok{color:#1F7A4D;font-weight:700;} .poz-cell{min-width:0;display:flex;flex-direction:column;gap:3px;} .km-row small.poz-nota{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-size:10.5px;line-height:1.3;color:#8A5A00;background:#FFF7E6;border-radius:5px;padding:2px 6px;}
   .poz-bar{display:flex;flex-wrap:wrap;gap:8px;padding:10px 20px;border-bottom:1px solid var(--border);background:var(--surface);}
   .poz-bar input,.poz-bar select{font:inherit;font-size:11.5px;padding:6px 9px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);min-width:0;}
   .poz-bar input{flex:1 1 200px;} .poz-bar select{flex:0 1 auto;max-width:190px;}
@@ -3040,11 +3040,11 @@ function _pozMisuraCm(st) {
   for (const m of s.matchAll(/cm\.?\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s*cm/gi)) vals.add(parseFloat((m[1] || m[2]).replace(',', '.')));
   return vals.size === 1 ? [...vals][0] : null;
 }
-// k: 'num' = numero estratto · 'miss' = NC senza numero (dato mancante) · 'na' = nessuna misura attesa (Conforme, N.A., non compilata)
+// k: 'num' = numero estratto · 'miss' = NC senza numero (dato mancante) · 'ok' = Conforme (nessuna misura registrata) · 'na' = N.A. o non compilata
 function _pozMisuraInfo(v, id) {
   const st = ((v.checklist || {}).qualita || {})[id] || {};
   const n = _pozMisuraCm(st), t = String(st.rilievo || st.nota || '').trim();
-  return { st, n, t, k: n !== null ? 'num' : st.e === 'NC' ? 'miss' : 'na' };
+  return { st, n, t, k: n !== null ? 'num' : st.e === 'NC' ? 'miss' : st.e === 'C' ? 'ok' : 'na' };
 }
 function _pozMisura(v, id) {
   const { st, n } = _pozMisuraInfo(v, id), nota = String(st.nota || '').trim();
@@ -3055,7 +3055,8 @@ function _pozMisuraCella(v, id) {
   const { st, n, t, k } = _pozMisuraInfo(v, id);
   if (k === 'num') return `<span class="poz-mis" title="${escA(t)}"><b>${n.toLocaleString('it-IT')}</b> cm</span>`;
   if (k === 'miss') return `<span class="poz-mis" style="color:var(--muted)"${t ? ` title="${escA(t)}"` : ''}>—</span>`;
-  const why = st.e === 'C' ? 'Conforme: nessuna misura da rilevare' : st.e === 'NA' ? 'N.A.' + (t ? ': ' + t : '') : 'Voce non compilata: nessuna misura attesa';
+  if (k === 'ok') return `<span class="poz-mis ok" title="${escA('Conforme: dimensione come da contratto' + (st.dim ? ' (' + st.dim + ')' : ''))}">Conforme</span>`;
+  const why = st.e === 'NA' ? 'N.A.' + (t ? ': ' + t : '') : 'Voce non compilata: nessuna misura attesa';
   return `<span class="poz-mis na" title="${escA(why)}">N.A.</span>`;
 }
 // Pozzetto Cliente (AWS) = voce POZ-03A compilata (C/NC); N.A. o assente = pozzetto solo Retelit, escluso dalla card
@@ -3071,7 +3072,7 @@ const _POZ_F0 = { q: '', impresa: '', lotto: '', esito: '', mc: '', mr: '', sort
 let _pozF = { ..._POZ_F0 };
 const _POZ_SORT = { cod_desc: 'Codice: più recente', cod_asc: 'Codice: più vecchio', data_desc: 'Data: più recente', data_asc: 'Data: più vecchia',
   mc_asc: 'Misura Cliente: crescente', mc_desc: 'Misura Cliente: decrescente', mr_asc: 'Misura Retelit: crescente', mr_desc: 'Misura Retelit: decrescente' };
-const _POZ_MIS_OPT = [['', 'tutte'], ['num', 'con misura'], ['na', 'N.A.'], ['miss', 'mancante']];
+const _POZ_MIS_OPT = [['', 'tutte'], ['num', 'con misura'], ['ok', 'Conforme'], ['na', 'N.A.'], ['miss', 'mancante']];
 function _pozSet(k, val) { _pozF[k] = val; _pozRender(); }
 function _pozReset() { _pozF = { ..._POZ_F0 }; _pozBar(); _pozRender(); }
 function _pozBar() {
