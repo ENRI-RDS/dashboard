@@ -1287,12 +1287,20 @@ function _dltHtml(v, unit) {
   if (rv === 0) return `<span class="dlt flat">— 0 ${lbl}</span>`;
   return rv > 0 ? `<span class="dlt up">▲ +${num} ${lbl}</span>` : `<span class="dlt dn">▼ −${num} ${lbl}</span>`;
 }
+// Data dell'ultimo aggiornamento con metri registrato per l'impresa (dai log, ultimi 21 gg): serve a capire se un Δ a 0 è reale.
+function _ultimiMetriTxt(impresa) {
+  if (!SCAVI_OK) return '';
+  const n = String(impresa || '').toLowerCase();
+  let max = '';
+  for (const e of SCAVI_RECENTI) if (String(e.i || '').toLowerCase().includes(n) && e.d > max) max = e.d;
+  return max ? ' (ultimi metri ' + (fmtD(max) || '').slice(0, 5) + ')' : ' (nessun metro registrato)';
+}
 function _cmpBarHtml(imprese) {
   let note;
   if (CMP_MODE === 'week') note = 'Variazioni dal ' + fmtD(_refDate('', 'week')) + ' (7 giorni)';
   else {
     const u = [...new Set((imprese || []).filter(Boolean))];
-    note = 'Ultimo SAL: ' + (u.map(i => i + ' ' + (fmtD(_refDate(i, 'sal')) || '').slice(0, 5)).join(' · ') || '—');
+    note = 'Ultimo SAL: ' + (u.map(i => i + ' ' + (fmtD(_refDate(i, 'sal')) || '').slice(0, 5) + _ultimiMetriTxt(i)).join(' · ') || '—');
   }
   if (!PERM_OK) note += ' · storico permessi non disponibile';
   return `<div class="cmp-bar"><span class="cmp-lbl">Confronto</span>
