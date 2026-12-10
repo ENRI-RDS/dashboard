@@ -201,7 +201,7 @@
   .ck-area{padding:7px 14px;background:var(--surface2);font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:1;}
   .ck-item{padding:9px 14px;border-bottom:1px solid var(--border);display:grid;grid-template-columns:1fr auto;gap:10px;align-items:start;}
   .ck-item.is-nc{background:#FDF0EE;}
-  .ck-item.is-na{opacity:.55;}
+  .ck-item.is-na .ck-txt{opacity:.55;}
   .ck-txt{font-size:12px;color:var(--text2);line-height:1.4;}
   .ck-id{font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;color:var(--accent);margin-right:6px;}
   .ck-rif{display:block;font-size:10px;color:var(--muted);margin-top:2px;}
@@ -213,6 +213,7 @@
   .ck-b.on.na{background:var(--surface2);border-color:var(--muted);color:var(--muted2);}
   .ck-b.nota{margin-left:auto;}
   .ck-b.nota.on{background:#FFF7E6;border-color:var(--warn);color:#8A5A00;}
+  .ck-item.is-na .ck-b.nota:not(.on){background:#FFFBF0;border-color:var(--warn);color:#8A5A00;}
   .ck-dim-wrap{display:flex;align-items:center;gap:8px;margin-top:7px;flex-wrap:wrap;}
   .ck-dim-lab{font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);}
   .ck-dim-wrap select{flex:1 1 260px;max-width:420px;font-size:12px;padding:6px 10px;border:1px solid var(--border2);border-radius:8px;background:var(--surface);color:var(--text2);font-family:'Raleway',sans-serif;}
@@ -476,7 +477,7 @@
   .seg-nums b{font-size:22px;font-weight:800;color:var(--accent);line-height:1.1;} .seg-nums .amber b{color:var(--warn);} .seg-nums small{font-size:10.5px;color:var(--muted);font-weight:600;}
   @media(max-width:1300px){.row2{grid-template-columns:repeat(2,minmax(0,1fr));}}
   @media(max-width:760px){.row2{grid-template-columns:1fr;}}
-  .km-row.poz{grid-template-columns:108px .7fr 1.1fr 1.1fr 1fr 1fr 84px;cursor:default;} .km-row.poz.head{position:sticky;top:-6px;margin-top:-6px;padding-top:12px;z-index:1;background:var(--surface);font-size:9.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);padding:6px;} .poz-mis{font-size:11px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;min-width:0;} .poz-mis.na{color:var(--muted);font-weight:600;}
+  .km-row.poz{grid-template-columns:108px .7fr 1.1fr 1.1fr 1fr 1fr 84px;cursor:default;} .km-row.poz.head{position:sticky;top:-6px;margin-top:-6px;padding-top:12px;z-index:1;background:var(--surface);font-size:9.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);padding:6px;} .poz-mis{font-size:11px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;min-width:0;} .poz-mis.na{color:var(--muted);font-weight:600;} .poz-cell{min-width:0;display:flex;flex-direction:column;gap:3px;} .km-row small.poz-nota{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-size:10.5px;line-height:1.3;color:#8A5A00;background:#FFF7E6;border-radius:5px;padding:2px 6px;}
   .poz-bar{display:flex;flex-wrap:wrap;gap:8px;padding:10px 20px;border-bottom:1px solid var(--border);background:var(--surface);}
   .poz-bar input,.poz-bar select{font:inherit;font-size:11.5px;padding:6px 9px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);min-width:0;}
   .poz-bar input{flex:1 1 200px;} .poz-bar select{flex:0 1 auto;max-width:190px;}
@@ -2417,6 +2418,7 @@ function renderChecklist() {
 function setCk(k, id, val) {
   const st = _ckGet(k, id);
   st.e = (st.e === val) ? '' : val;     // ri-click = azzera
+  if (st.e === 'NA') _ckNoteOpen.add(k + ':' + id);   // con N.A. il campo nota si apre subito (motivo dell'N.A.)
   if (st.e !== 'NC') { st.rilievo=''; st.azione=''; st.resp=''; st.scad=''; }
   if (k === _ckTab) renderChecklist(); else _ckUpdateCounters();
 }
@@ -3045,16 +3047,23 @@ function _pozMisuraInfo(v, id) {
   return { st, n, t, k: n !== null ? 'num' : st.e === 'NC' ? 'miss' : 'na' };
 }
 function _pozMisura(v, id) {
+  const { st, n } = _pozMisuraInfo(v, id), nota = String(st.nota || '').trim();
+  const cella = _pozMisuraCella(v, id);   // la nota si mostra a parte solo se non è essa stessa la fonte del numero
+  return `<span class="poz-cell">${cella}${nota && !(n !== null && !String(st.rilievo || '').trim()) ? `<small class="poz-nota" title="${escA(nota)}">🗒 ${esc(nota)}</small>` : ''}</span>`;
+}
+function _pozMisuraCella(v, id) {
   const { st, n, t, k } = _pozMisuraInfo(v, id);
   if (k === 'num') return `<span class="poz-mis" title="${escA(t)}"><b>${n.toLocaleString('it-IT')}</b> cm</span>`;
   if (k === 'miss') return `<span class="poz-mis" style="color:var(--muted)"${t ? ` title="${escA(t)}"` : ''}>—</span>`;
   const why = st.e === 'C' ? 'Conforme: nessuna misura da rilevare' : st.e === 'NA' ? 'N.A.' + (t ? ': ' + t : '') : 'Voce non compilata: nessuna misura attesa';
   return `<span class="poz-mis na" title="${escA(why)}">N.A.</span>`;
 }
+// Pozzetto Cliente (AWS) = voce POZ-03A compilata (C/NC); N.A. o assente = pozzetto solo Retelit, escluso dalla card
+const _pozA = v => (((v.checklist || {}).qualita || {})['POZ-03A'] || {}).e;
 function _pozStats() {
   const g = {};
-  _pozVerbali().forEach(v => { const k = String(v.pozzetto || v.codice_verbale).trim().toUpperCase(); (g[k] = g[k] || []).push(v); });
-  const keys = Object.keys(g), an = keys.filter(k => g[k].some(_isAnomaliaAperta)).length;
+  _pozVerbali().filter(v => ['C', 'NC'].includes(_pozA(v))).forEach(v => { const k = String(v.pozzetto || v.codice_verbale).trim().toUpperCase(); (g[k] = g[k] || []).push(v); });
+  const keys = Object.keys(g), an = keys.filter(k => g[k].some(v => _pozA(v) === 'NC' && _isAnomaliaAperta(v))).length;
   return { verbali: _pozVerbali().length, totale: keys.length, anomalie: an, verificati: keys.length - an };
 }
 // Filtri e ordinamento della modale "Verbali pozzetti" (barra sopra l'elenco; l'Excel esporta sempre tutti i verbali pozzetto)
