@@ -97,7 +97,6 @@ _master_csv_lock = asyncio.Lock()
 _cantieri_sync_lock = asyncio.Lock()
 cantieri_col  = db["cantieri"]                  # stato cantiere per pratica di autorizzazione
 cantieri_cil_col = db["cantieri_cil"]          # Data CIL per cantiere (inserita dalla DL): collection separata, così i rebuild/reset di `cantieri` non la toccano
-permessi_snapshots_col = db["permessi_snapshots"]   # snapshot giornaliero permessi per lotto/cluster (dati dal CSV Riepilogo, calcolati dal frontend): serve alle variazioni vs settimana/SAL in scavi.html
 sopralluoghi_col = db["sopralluoghi"]          # verbali di sopralluogo
 issues_col = db["issues"]                      # registro issue/anomalie verso i System (imprese)
 issues_skip_col = db["issues_skip"]            # NC di verbale la cui issue è stata eliminata a mano: la sync non la ricrea
@@ -882,7 +881,6 @@ async def _on_startup():
     try:
         await uploads_col.create_index([("filename", 1), ("deleted_at", 1), ("uploaded_at", -1)])
         await assignments_col.create_index("nome")
-        await permessi_snapshots_col.create_index("data", unique=True)
         await pending_col.create_index([("status", 1), ("submitted_at", -1)])
         await solleciti_col.create_index([("pratica", 1), ("data_sollecito", 1)])
         await solleciti_col.create_index("tratta_id")
@@ -6789,33 +6787,91 @@ async def get_scavi_recenti(giorni: int = 21, sess: dict = Depends(_require_staf
     return {"righe": righe, "dal": dal, "count": len(righe)}
 
 
-@app.post("/api/permessi-snapshot")
-async def save_permessi_snapshot(payload: dict, sess: dict = Depends(_require_staff_session)):
-    """Salva (una volta al giorno, la prima ricevuta vince) lo snapshot dei permessi calcolato dal frontend.
-    Body: {"lotti": {id: {"statiMap": {STATO: m}, "totale": m}}, "cluster": {cl: {...}}}. Data = giorno corrente (Europe/Rome)."""
-    from zoneinfo import ZoneInfo
-    lotti = (payload or {}).get("lotti") or {}
-    cluster = (payload or {}).get("cluster") or {}
-    if not isinstance(lotti, dict) or not isinstance(cluster, dict) or not (lotti or cluster):
-        raise HTTPException(422, "Snapshot vuoto o non valido")
-    oggi = datetime.now(ZoneInfo("Europe/Rome")).strftime("%Y-%m-%d")
-    res = await permessi_snapshots_col.update_one(
-        {"data": oggi},
-        {"$setOnInsert": {"data": oggi, "lotti": lotti, "cluster": cluster,
-                          "creato_il": datetime.now(timezone.utc).isoformat(), "creato_da": sess.get("nome", "")}},
-        upsert=True)
-    return {"ok": True, "data": oggi, "creato": bool(res.upserted_id)}
+def _num_it(v) -> float:
+    """Lunghezza in formato IT/EN ('1.234,5', '100,5', '300') -> float (come _loadPermessi in scavi.html)."""
+    v = str(v or "0").strip()
+    try:
+        if "," in v and "." not in v:
+            return float(v.replace(",", ".")) or 0.0
+        if "," in v:
+            return float(v.replace(".", "").replace(",", ".")) or 0.0
+        return float(v) or 0.0
+    except ValueError:
+        return 0.0
 
 
-@app.get("/api/permessi-snapshot")
-async def get_permessi_snapshots(giorni: int = 30, sess: dict = Depends(_require_staff_session)):
-    """Snapshot permessi degli ultimi `giorni` (default 30, max 90), dal più vecchio al più recente."""
+_permessi_storico_cache: dict = {"exp": 0.0, "giorni": 0, "val": None}
+
+
+async def _permessi_storico(giorni: int) -> list:
+    """Ricostruisce, giorno per giorno, i metri di permessi OTTENUTI per lotto e cluster usando DATA_APPROVAZIONE del Master
+    (autorizzazione corrente di ogni tratta, stessa selezione di _compute_tratta_summary) e il Riepilogo per lotto/cluster/lunghezza.
+    Una tratta OTTENUTA conta dal giorno di approvazione in poi; senza data valida conta da sempre (nessun contributo alle variazioni).
+    Formato compatibile con scavi.html: [{data, lotti:{id:{statiMap:{OTTENUTO,IN ATTESA}, totale}}, cluster:{...}}], dal più vecchio."""
     from datetime import timedelta
-    giorni = max(1, min(int(giorni or 30), 90))
-    dal = (datetime.now(timezone.utc) - timedelta(days=giorni)).strftime("%Y-%m-%d")
-    snaps = [{"data": d["data"], "lotti": d.get("lotti", {}), "cluster": d.get("cluster", {})}
-             async for d in permessi_snapshots_col.find({"data": {"$gte": dal}}, {"_id": 0}).sort("data", 1)]
-    return {"snapshots": snaps, "count": len(snaps)}
+    from zoneinfo import ZoneInfo
+    master = await _read_master_csv()
+    riep = await _read_riepilogo_csv()
+    if master is None or riep is None or "TRATTA_ID" not in master.columns:
+        return []
+    appr: dict = {}
+    mdf = master.fillna("")
+    for tid, g in mdf.groupby(mdf["TRATTA_ID"].astype(str).str.strip()):
+        tid = tid.strip()
+        if not tid:
+            continue
+        rows = g.to_dict(orient="records")
+        att = [r for r in rows if _norm(r.get("TIPO_PERMESSO")) == "AUTORIZZAZIONE" and _norm(r.get("STATO_PERMESSO")) != "NO COMPETENZA"]
+        if att and _norm(att[-1].get("STATO_PERMESSO")) == "OTTENUTO":
+            raw = str(att[-1].get("DATA_APPROVAZIONE", "") or "").strip()
+            d = _it_date_to_iso(raw) or (raw[:10] if re.match(r"^\d{4}-\d{2}-\d{2}", raw) else "")
+            appr[tid] = d or "0000-00-00"
+    rdf = riep.fillna("")
+    cols = {str(c).strip().upper(): c for c in rdf.columns}
+    cT, cL, cLun, cCl = cols.get("TRATTA_ID"), cols.get("LOTTO"), cols.get("LUNGHEZZA"), cols.get("CLUSTER")
+    cS = cols.get("STATO_AUTORIZZAZIONE") or cols.get("STATO_LEGENDA")
+    if not (cT and cL and cLun):
+        return []
+    tratte = []   # (lotto, cluster, lunghezza, data_ottenimento | None)
+    for _, row in rdf.iterrows():
+        lotto = str(row[cL]).strip().replace('"', "")
+        lung = _num_it(row[cLun])
+        if not lotto or lung <= 0:
+            continue
+        stato = (str(row[cS]).strip() if cS else "") or "IN ATTESA"
+        if stato == "NO COMPETENZA":
+            continue
+        cl = re.sub(r"^[Cc]", "", str(row[cCl]).strip()) if cCl else ""
+        od = appr.get(str(row[cT]).strip(), "0000-00-00") if stato == "OTTENUTO" else None
+        tratte.append((lotto, cl, lung, od))
+    oggi = datetime.now(ZoneInfo("Europe/Rome")).date()
+    out = []
+    for k in range(giorni, -1, -1):
+        D = (oggi - timedelta(days=k)).isoformat()
+        lotti: dict = {}
+        cluster: dict = {}
+        for lotto, cl, lung, od in tratte:
+            ott = lung if (od is not None and od <= D) else 0.0
+            for store, key in ((lotti, lotto), (cluster, cl)):
+                if key:
+                    e = store.setdefault(key, {"tot": 0.0, "ott": 0.0})
+                    e["tot"] += lung
+                    e["ott"] += ott
+        conv = lambda st: {kk: {"statiMap": {"OTTENUTO": round(v["ott"], 1), "IN ATTESA": round(v["tot"] - v["ott"], 1)},
+                                "totale": round(v["tot"], 1)} for kk, v in st.items()}
+        out.append({"data": D, "lotti": conv(lotti), "cluster": conv(cluster)})
+    return out
+
+
+@app.get("/api/permessi-storico")
+async def get_permessi_storico(giorni: int = 21, sess: dict = Depends(_require_staff_session)):
+    """Storico giornaliero dei permessi ottenuti per lotto/cluster, ricostruito dal Master (DATA_APPROVAZIONE). Cache 5 minuti."""
+    import time
+    giorni = max(1, min(int(giorni or 21), 60))
+    c = _permessi_storico_cache
+    if c["val"] is None or c["giorni"] != giorni or time.time() > c["exp"]:
+        c.update({"val": await _permessi_storico(giorni), "giorni": giorni, "exp": time.time() + 300})
+    return {"snapshots": c["val"], "count": len(c["val"]), "fonte": "Master.csv · DATA_APPROVAZIONE"}
 
 
 @app.get("/api/cantieri/{cantiere_key:path}/log")
