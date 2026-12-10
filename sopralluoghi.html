@@ -447,6 +447,7 @@
   .pv-ico{width:18px;height:18px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;color:#fff;background:var(--ok);}
   .pv-ico.nc{background:var(--err);} .pv-ico.part{background:var(--warn);}
   .pv-photos{grid-template-columns:repeat(2,1fr);} .pv-photos img{width:100%;border-radius:8px;}
+  .pv-foto-wrap{position:relative;} .pv-foto-wrap a{display:block;} .pv-foto-del{position:absolute;top:5px;right:5px;width:22px;height:22px;border-radius:50%;border:none;background:rgba(0,0,0,.6);color:#fff;font-size:11px;line-height:22px;padding:0;cursor:pointer;} .pv-foto-del:hover{background:#C0392B;}
 
   /* Riga alta compatta: 8 card KPI (7 + Pozzetti) e sotto anzianità · checklist · attività da gestire */
   .top-row{display:flex;flex-direction:column;gap:8px;}
@@ -2062,7 +2063,7 @@ function _renderPreview(v) {
     const canAddFoto = ['dl', 'admin', 'admin2'].includes((localStorage.getItem('_enri_role') || '').toLowerCase());
     const room = MAX_FOTO - urls.length;
     pane = `<div class="pv-sec">Foto allegate</div>` + (urls.length
-      ? `<div class="preview-photos pv-photos">${urls.map(u => `<a href="${u}" target="_blank" rel="noopener"><img src="${u}" loading="lazy"></a>`).join('')}</div>`
+      ? `<div class="preview-photos pv-photos">${urls.map(u => `<div class="pv-foto-wrap"><a href="${u}" target="_blank" rel="noopener"><img src="${u}" loading="lazy"></a>${canAddFoto ? `<button type="button" class="pv-foto-del" title="Elimina foto" onclick="deleteFotoVerbale('${v._id}', '${encodeURIComponent(u)}')">✕</button>` : ''}</div>`).join('')}</div>`
       : '<div class="preview-empty">Nessuna foto allegata.</div>')
       + (canAddFoto ? (room > 0
         ? `<div class="foto-upload-area" style="margin-top:10px"><input type="file" id="pvFotoInput" accept="image/*" multiple onchange="addFotoToVerbale('${v._id}', this)">
@@ -2133,6 +2134,23 @@ async function addFotoToVerbale(id, input) {
     if (!res.ok) { let det = ''; try { det = (await res.json()).detail || ''; } catch (_) {} throw new Error(det || ('HTTP ' + res.status)); }
     const r = await res.json();
     showToast(`✓ ${r.aggiunte} foto aggiunte` + (r.errori ? ` · ${r.errori} non caricate` : ''));
+    await loadVerbali();
+    _pvTab = 'foto';
+    _selectVerbale(id);
+  } catch (e) { showToast('✗ ' + e.message); }
+}
+
+async function deleteFotoVerbale(id, uEnc) {
+  const url = decodeURIComponent(uEnc);
+  if (!confirm('Eliminare definitivamente questa foto?\nVerrà rimossa dal verbale e dal repository GitHub.')) return;
+  showToast('Eliminazione foto…');
+  try {
+    const apiBase = (window.ENRI && window.ENRI.apiBase) || localStorage.getItem('enri_api_base') || '';
+    const token = localStorage.getItem('_enri_session') || '';
+    const res = await fetch(apiBase + '/api/sopralluoghi/' + id + '/foto/elimina', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-session-token': token }, body: JSON.stringify({ url }) });
+    if (!res.ok) { let det = ''; try { det = (await res.json()).detail || ''; } catch (_) {} throw new Error(det || ('HTTP ' + res.status)); }
+    showToast('✓ Foto eliminata');
     await loadVerbali();
     _pvTab = 'foto';
     _selectVerbale(id);
