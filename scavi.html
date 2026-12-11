@@ -118,7 +118,7 @@
   .seg2{display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden}.seg2 button{border:0;background:#fff;padding:7px 14px;font:700 12px var(--font-display);color:var(--gray-500);cursor:pointer}.seg2 .on{background:var(--retelit-blue);color:#fff}
   .cal-nav{border:1px solid var(--border);background:#fff;border-radius:8px;width:34px;height:34px;font-size:18px;cursor:pointer;color:var(--text)}.cal-nav:disabled{opacity:.35;cursor:default}
   .cal-sum{font-size:13px;color:var(--gray-500);margin-bottom:10px}
-  .mg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+  .mg{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
   .mc{position:relative;min-height:64px;border:1px solid var(--border);border-radius:8px;background:#fff;padding:6px 8px;text-align:left;cursor:pointer;font-family:inherit;color:var(--text)}
   .mc.empty{border:none;background:transparent;pointer-events:none}.mc:disabled{opacity:.4;cursor:default}
   .mc.sel{outline:2px solid var(--retelit-blue)}.mc-d{display:block;font-size:11px;font-weight:700;opacity:.75}.mc-v{display:block;font-size:14px;font-weight:800;margin-top:4px}
@@ -1282,14 +1282,13 @@ function _calGridHtml(days, sc, pm, imps, compact) {
 }
 function _renderWkCal() {
   const box = document.getElementById('wkCal'); if (!box) return;
-  const end = _isoLocal(new Date()), days = [];
-  for (let i = 6; i >= 0; i--) days.push(_isoAdd(end, -i));
-  const rng = days[0].slice(8) + '/' + days[0].slice(5, 7) + ' – ' + days[6].slice(8) + '/' + days[6].slice(5, 7);
+  const end = _isoLocal(new Date()), first = _isoAdd(end, -6), days = [];
+  for (let i = 6; i >= 0; i--) { const d = _isoAdd(end, -i); if (_dowOf(d) !== 0) days.push(d); }   // niente domenica: non si caricano mai dati
+  const rng = first.slice(8) + '/' + first.slice(5, 7) + ' – ' + end.slice(8) + '/' + end.slice(5, 7);
   const head = `<div class="wk-head"><span>Calendario · ultimi 7 giorni · ${rng}</span><button class="wk-open" onclick="openModalCal()">Apri calendario ›</button></div>`;
   if (!SCAVI_OK) { box.innerHTML = head + '<div class="wk-empty">Dati degli scavi non disponibili.</div>'; return; }
   const { sc, pm } = _calMap(SCAVI_RECENTI, PERM_EVENTI);
-  box.innerHTML = head + _calGridHtml(days, sc, pm, _calImprese(), true) +
-    '<div class="wk-leg">Metri scavati per giorno · contorno = giorno di SAL · punto verde = permessi ottenuti</div>';
+  box.innerHTML = head + _calGridHtml(days, sc, pm, _calImprese(), true);
 }
 async function openModalCal() {
   document.getElementById('modalCalOverlay').classList.add('open');
@@ -1333,16 +1332,18 @@ function _renderModalCal() {
     <select class="cmp-sel" onchange="_calSetImp(this.value)"><option value="">Tutte le imprese</option>${all.map(i => `<option value="${i}"${i === _calImp ? ' selected' : ''}>${i}</option>`).join('')}</select>`;
   let nav, main;
   if (_calView === 'week') {
-    const days = []; for (let i = 6; i >= 0; i--) days.push(_isoAdd(_calEnd, -i));
-    nav = `<button class="cal-nav" onclick="_calStep(-7)" aria-label="Settimana precedente">‹</button><b>${fmtD(days[0]).slice(0, 5)} – ${fmtD(days[6])}</b><button class="cal-nav" onclick="_calStep(7)" aria-label="Settimana successiva"${_calEnd >= today ? ' disabled' : ''}>›</button>`;
+    const days = []; for (let i = 6; i >= 0; i--) { const d = _isoAdd(_calEnd, -i); if (_dowOf(d) !== 0) days.push(d); }
+    nav = `<button class="cal-nav" onclick="_calStep(-7)" aria-label="Settimana precedente">‹</button><b>${fmtD(_isoAdd(_calEnd, -6)).slice(0, 5)} – ${fmtD(_calEnd)}</b><button class="cal-nav" onclick="_calStep(7)" aria-label="Settimana successiva"${_calEnd >= today ? ' disabled' : ''}>›</button>`;
     main = _calGridHtml(days, sc, pm, imps, false) + '<div class="wk-leg">Contorno = giorno di SAL · punto verde = permessi ottenuti nel giorno</div>';
   } else {
-    const [y, m] = _calMonth.split('-').map(Number), off = (new Date(y, m - 1, 1).getDay() + 6) % 7, nd = new Date(y, m, 0).getDate();
+    const [y, m] = _calMonth.split('-').map(Number), nd = new Date(y, m, 0).getDate();
     const q = v => v >= 500 ? ' q3' : v >= 200 ? ' q2' : v > 0 ? ' q1' : '';
     let totS = 0, totP = 0, cells = '';
-    for (let i = 0; i < off; i++) cells += '<span class="mc empty"></span>';
+    let started = false;
     for (let d = 1; d <= nd; d++) {
-      const iso = _calMonth + '-' + String(d).padStart(2, '0');
+      const iso = _calMonth + '-' + String(d).padStart(2, '0'), dow = _dowOf(iso);
+      if (dow === 0) { totS += imps.reduce((s, i) => s + (sc[i.toLowerCase() + '|' + iso] || 0), 0); totP += imps.reduce((s, i) => s + (pm[i.toLowerCase() + '|' + iso] || 0), 0); continue; }   // domenica non mostrata (il totale la include comunque)
+      if (!started) { started = true; for (let i = 0; i < (dow + 6) % 7; i++) cells += '<span class="mc empty"></span>'; }
       const v = imps.reduce((s, i) => s + (sc[i.toLowerCase() + '|' + iso] || 0), 0);
       const p = imps.reduce((s, i) => s + (pm[i.toLowerCase() + '|' + iso] || 0), 0);
       totS += v; totP += p;
@@ -1351,7 +1352,7 @@ function _renderModalCal() {
     nav = `<button class="cal-nav" onclick="_calMonthStep(-1)" aria-label="Mese precedente">‹</button><b>${_MESI[m - 1]} ${y}</b><button class="cal-nav" onclick="_calMonthStep(1)" aria-label="Mese successivo"${_calMonth >= today.slice(0, 7) ? ' disabled' : ''}>›</button>`;
     const noData = CAL_DAL && _calMonth + '-01' < CAL_DAL ? `<div class="wk-leg">Storico disponibile dal ${fmtD(CAL_DAL)}.</div>` : '';
     main = `<div class="cal-sum">Totale mese: <b>${fmt(totS)} m</b> scavati · <b>+${fmt(totP)} m</b> permessi ottenuti</div>
-      <div class="mg">${['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'].map(g => `<span class="cg-h">${g}</span>`).join('')}${cells}</div>${noData}` + _calDetailHtml(imps, sc, rp);
+      <div class="mg">${['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab'].map(g => `<span class="cg-h">${g}</span>`).join('')}${cells}</div>${noData}` + _calDetailHtml(imps, sc, rp);
   }
   body.innerHTML = bar + nav.replace(/^/, '<div class="cal-nav-grp">') + '</div></div>' + main;
 }
