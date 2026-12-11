@@ -1343,6 +1343,22 @@ SOPRALLUOGHI_FILENAME = "sopralluoghi.csv"
 SOLLECITI_FILENAME = "solleciti.csv"
 
 
+_riepilogo_csv_cache: dict = {"key": None, "df": None}
+
+
+def _parse_riepilogo_bytes(raw: bytes) -> "pd.DataFrame":
+    sep = _detect_sep(raw)
+    for enc in ("utf-8", "cp1252", "latin-1"):
+        try:
+            return pd.read_csv(
+                io.BytesIO(raw), sep=sep, dtype=str, keep_default_na=False,
+                encoding=enc, on_bad_lines="warn",
+            )
+        except (UnicodeDecodeError, UnicodeError):
+            continue
+    return pd.read_csv(io.BytesIO(raw), sep=sep, dtype=str, keep_default_na=False, encoding="utf-8", encoding_errors="replace")
+
+
 async def _read_riepilogo_csv() -> "pd.DataFrame | None":
     """Legge Riepilogo_progettazione.csv (Mongo se presente, altrimenti seed su
     disco). Usato per recuperare CLUSTER/PROVINCIA/COMUNE per TRATTA_ID: questi
@@ -1351,6 +1367,9 @@ async def _read_riepilogo_csv() -> "pd.DataFrame | None":
     vengono comunque creati, solo senza questi campi)."""
     try:
         cur = await _current_upload(RIEPILOGO_FILENAME)
+        cache_key = str(cur["_id"]) if cur else "disk-seed"
+        if _riepilogo_csv_cache["key"] == cache_key and _riepilogo_csv_cache["df"] is not None:
+            return _riepilogo_csv_cache["df"]   # sola lettura: i chiamanti non la modificano
         if cur:
             raw = await _read_gridfs(cur["gridfs_id"])
         else:
@@ -1358,16 +1377,9 @@ async def _read_riepilogo_csv() -> "pd.DataFrame | None":
             if not path.exists():
                 return None
             raw = path.read_bytes()
-        sep = _detect_sep(raw)
-        for enc in ("utf-8", "cp1252", "latin-1"):
-            try:
-                return pd.read_csv(
-                    io.BytesIO(raw), sep=sep, dtype=str, keep_default_na=False,
-                    encoding=enc, on_bad_lines="warn",
-                )
-            except (UnicodeDecodeError, UnicodeError):
-                continue
-        return pd.read_csv(io.BytesIO(raw), sep=sep, dtype=str, keep_default_na=False, encoding="utf-8", encoding_errors="replace")
+        df = await asyncio.to_thread(_parse_riepilogo_bytes, raw)
+        _riepilogo_csv_cache.update(key=cache_key, df=df)
+        return df
     except Exception as e:
         print(f"[_read_riepilogo_csv] errore: {e}")
         return None
@@ -6776,6 +6788,8 @@ async def get_scavi_recenti(giorni: int = 21, sess: dict = Depends(_require_staf
     giorni = max(1, min(int(giorni or 21), 60))
     dal = (datetime.now(timezone.utc) - timedelta(days=giorni)).strftime("%Y-%m-%d")
     pipeline = [
+        {"$match": {"log": {"$elemMatch": {"metri_realizzati": {"$gt": 0}, "data": {"$gte": dal}}}}},
+        {"$project": {"cantiere_key": 1, "log.data": 1, "log.metri_realizzati": 1, "log.impresa": 1}},
         {"$unwind": "$log"},
         {"$match": {"log.metri_realizzati": {"$gt": 0}, "log.data": {"$gte": dal}}},
         {"$group": {"_id": {"k": "$cantiere_key", "d": "$log.data"},
@@ -6800,62 +6814,75 @@ def _num_it(v) -> float:
         return 0.0
 
 
-_permessi_storico_cache: dict = {}   # giorni -> {"exp": ts, "val": eventi}
+_permessi_eventi_cache: dict = {"key": None, "val": []}   # key = (upload Master, upload Riepilogo)
+_permessi_eventi_lock = asyncio.Lock()
 
 
-async def _permessi_eventi(giorni: int) -> list:
-    """Eventi di ottenimento permesso (AUTORIZZAZIONE) degli ultimi `giorni`, ricostruiti dal Master (DATA_APPROVAZIONE) e aggregati per
-    (lotto, cluster, giorno): [{"l": lotto, "c": cluster, "d": "AAAA-MM-GG", "m": metri}]. Selezione dell'autorizzazione corrente di ogni tratta
-    identica a _compute_tratta_summary (ultima riga non NO COMPETENZA, conta solo se OTTENUTO); lotto/cluster/lunghezza dal Riepilogo.
-    Il frontend somma gli eventi con d > data di riferimento (ultimo SAL dell'impresa del lotto, o 7 giorni): niente snapshot da conservare."""
-    from datetime import timedelta
-    from zoneinfo import ZoneInfo
-    master = await _read_master_csv()
-    riep = await _read_riepilogo_csv()
-    if master is None or riep is None or "TRATTA_ID" not in master.columns:
+def _permessi_eventi_calc(master: "pd.DataFrame", riep: "pd.DataFrame") -> list:
+    """CPU-bound (eseguito in thread). TUTTI gli eventi di ottenimento AUTORIZZAZIONE aggregati per (lotto, cluster, giorno):
+    [{"l","c","d","m"}] ordinati per d. Autorizzazione corrente per tratta come _compute_tratta_summary: ultima riga
+    AUTORIZZAZIONE non NO COMPETENZA (ordine file), conta solo se OTTENUTO. Lotto/cluster/lunghezza dal Riepilogo."""
+    need = ("TRATTA_ID", "TIPO_PERMESSO", "STATO_PERMESSO", "DATA_APPROVAZIONE")
+    if any(c not in master.columns for c in need):
         return []
+    m = master[list(need)].fillna("")
+    tid = m["TRATTA_ID"].astype(str).str.strip()
+    tipo = m["TIPO_PERMESSO"].map(_norm)
+    stato = m["STATO_PERMESSO"].map(_norm)
+    mask = (tid != "") & (tipo == "AUTORIZZAZIONE") & (stato != "NO COMPETENZA")
+    last = pd.DataFrame({"t": tid[mask], "s": stato[mask], "r": m.loc[mask, "DATA_APPROVAZIONE"]}).drop_duplicates("t", keep="last")
+    last = last[last["s"] == "OTTENUTO"]
     appr: dict = {}
-    mdf = master.fillna("")
-    for tid, g in mdf.groupby(mdf["TRATTA_ID"].astype(str).str.strip()):
-        tid = tid.strip()
-        if not tid:
-            continue
-        rows = g.to_dict(orient="records")
-        att = [r for r in rows if _norm(r.get("TIPO_PERMESSO")) == "AUTORIZZAZIONE" and _norm(r.get("STATO_PERMESSO")) != "NO COMPETENZA"]
-        if att and _norm(att[-1].get("STATO_PERMESSO")) == "OTTENUTO":
-            raw = str(att[-1].get("DATA_APPROVAZIONE", "") or "").strip()
-            appr[tid] = _it_date_to_iso(raw) or (raw[:10] if re.match(r"^\d{4}-\d{2}-\d{2}", raw) else "")
+    for t, raw in zip(last["t"], last["r"]):
+        raw = str(raw or "").strip()
+        appr[t] = _it_date_to_iso(raw) or (raw[:10] if re.match(r"^\d{4}-\d{2}-\d{2}", raw) else "")
     rdf = riep.fillna("")
     cols = {str(c).strip().upper(): c for c in rdf.columns}
     cT, cL, cLun, cCl = cols.get("TRATTA_ID"), cols.get("LOTTO"), cols.get("LUNGHEZZA"), cols.get("CLUSTER")
     cS = cols.get("STATO_AUTORIZZAZIONE") or cols.get("STATO_LEGENDA")
     if not (cT and cL and cLun):
         return []
-    oggi = datetime.now(ZoneInfo("Europe/Rome")).date()
-    dal = (oggi - timedelta(days=giorni)).isoformat()
+    n = len(rdf)
+    col = lambda c: rdf[c].astype(str) if c else [""] * n
     agg: dict = {}
-    for _, row in rdf.iterrows():
-        if cS and str(row[cS]).strip() != "OTTENUTO":
+    for t, l, lun, cl, st in zip(col(cT), col(cL), col(cLun), col(cCl), col(cS)):
+        if cS and st.strip() != "OTTENUTO":
             continue
-        d = appr.get(str(row[cT]).strip(), "")
-        lotto = str(row[cL]).strip().replace('"', "")
-        lung = _num_it(row[cLun])
-        if not d or d < dal or d > oggi.isoformat() or not lotto or lung <= 0:
+        d = appr.get(t.strip(), "")
+        lotto = l.strip().replace('"', "")
+        lung = _num_it(lun)
+        if not d or not lotto or lung <= 0:
             continue
-        cl = re.sub(r"^[Cc]", "", str(row[cCl]).strip()) if cCl else ""
-        agg[(lotto, cl, d)] = agg.get((lotto, cl, d), 0.0) + lung
-    return [{"l": l, "c": c, "d": d, "m": round(m, 1)} for (l, c, d), m in sorted(agg.items(), key=lambda x: x[0][2])]
+        k = (lotto, re.sub(r"^[Cc]", "", cl.strip()) if cCl else "", d)
+        agg[k] = agg.get(k, 0.0) + lung
+    return [{"l": l, "c": c, "d": d, "m": round(v, 1)} for (l, c, d), v in sorted(agg.items(), key=lambda x: x[0][2])]
+
+
+async def _permessi_eventi(giorni: int) -> list:
+    """Eventi di ottenimento permesso degli ultimi `giorni` (vedi _permessi_eventi_calc). Il calcolo completo è rifatto solo quando
+    cambia la versione caricata di Master.csv o Riepilogo, ed è eseguito in thread per non bloccare l'event loop."""
+    master = await _read_master_csv()
+    riep = await _read_riepilogo_csv()
+    if master is None or riep is None:
+        return []
+    key = (_master_csv_cache.get("key"), _riepilogo_csv_cache.get("key"))
+    if _permessi_eventi_cache["key"] != key:
+        async with _permessi_eventi_lock:
+            if _permessi_eventi_cache["key"] != key:
+                val = await asyncio.to_thread(_permessi_eventi_calc, master, riep)
+                _permessi_eventi_cache.update(key=key, val=val)
+    oggi = datetime.now(ZoneInfo("Europe/Rome")).date()
+    dal, al = (oggi - timedelta(days=giorni)).isoformat(), oggi.isoformat()
+    return [e for e in _permessi_eventi_cache["val"] if dal <= e["d"] <= al]
 
 
 @app.get("/api/permessi-storico")
 async def get_permessi_storico(giorni: int = 21, sess: dict = Depends(_require_staff_session)):
-    """Eventi di ottenimento permesso degli ultimi `giorni` per lotto/cluster (da Master.csv · DATA_APPROVAZIONE). Cache 5 minuti."""
-    import time
+    """Eventi di ottenimento permesso degli ultimi `giorni` per lotto/cluster (da Master.csv · DATA_APPROVAZIONE).
+    Cache per versione dei file (si invalida al nuovo upload di Master/Riepilogo)."""
     giorni = max(1, min(int(giorni or 21), 400))
-    c = _permessi_storico_cache.get(giorni)
-    if c is None or time.time() > c["exp"]:
-        c = _permessi_storico_cache[giorni] = {"val": await _permessi_eventi(giorni), "exp": time.time() + 300}
-    return {"eventi": c["val"], "count": len(c["val"]), "fonte": "Master.csv · DATA_APPROVAZIONE"}
+    ev = await _permessi_eventi(giorni)
+    return {"eventi": ev, "count": len(ev), "fonte": "Master.csv · DATA_APPROVAZIONE"}
 
 
 @app.get("/api/cantieri/scavi-calendario")
@@ -6866,6 +6893,8 @@ async def get_scavi_calendario(giorni: int = 180, sess: dict = Depends(_require_
     giorni = max(1, min(int(giorni or 180), 400))
     dal = (datetime.now(timezone.utc) - timedelta(days=giorni)).strftime("%Y-%m-%d")
     pipeline = [
+        {"$match": {"log": {"$elemMatch": {"metri_realizzati": {"$gt": 0}, "data": {"$gte": dal}}}}},
+        {"$project": {"cantiere_key": 1, "log.data": 1, "log.metri_realizzati": 1, "log.impresa": 1}},
         {"$unwind": "$log"},
         {"$match": {"log.metri_realizzati": {"$gt": 0}, "log.data": {"$gte": dal}}},
         {"$group": {"_id": {"i": "$log.impresa", "d": "$log.data"}, "m": {"$sum": "$log.metri_realizzati"}, "k": {"$addToSet": "$cantiere_key"}}},
