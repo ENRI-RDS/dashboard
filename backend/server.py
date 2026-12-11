@@ -6800,7 +6800,7 @@ def _num_it(v) -> float:
         return 0.0
 
 
-_permessi_storico_cache: dict = {"exp": 0.0, "giorni": 0, "val": None}
+_permessi_storico_cache: dict = {}   # giorni -> {"exp": ts, "val": eventi}
 
 
 async def _permessi_eventi(giorni: int) -> list:
@@ -6851,11 +6851,29 @@ async def _permessi_eventi(giorni: int) -> list:
 async def get_permessi_storico(giorni: int = 21, sess: dict = Depends(_require_staff_session)):
     """Eventi di ottenimento permesso degli ultimi `giorni` per lotto/cluster (da Master.csv · DATA_APPROVAZIONE). Cache 5 minuti."""
     import time
-    giorni = max(1, min(int(giorni or 21), 60))
-    c = _permessi_storico_cache
-    if c["val"] is None or c["giorni"] != giorni or time.time() > c["exp"]:
-        c.update({"val": await _permessi_eventi(giorni), "giorni": giorni, "exp": time.time() + 300})
+    giorni = max(1, min(int(giorni or 21), 400))
+    c = _permessi_storico_cache.get(giorni)
+    if c is None or time.time() > c["exp"]:
+        c = _permessi_storico_cache[giorni] = {"val": await _permessi_eventi(giorni), "exp": time.time() + 300}
     return {"eventi": c["val"], "count": len(c["val"]), "fonte": "Master.csv · DATA_APPROVAZIONE"}
+
+
+@app.get("/api/cantieri/scavi-calendario")
+async def get_scavi_calendario(giorni: int = 180, sess: dict = Depends(_require_staff_session)):
+    """Metri realizzati per impresa e giorno (dai log dei cantieri) negli ultimi `giorni` (default 180, max 400): per il calendario di scavi.html.
+    Risposta: {"righe": [{"i": impresa, "d": "AAAA-MM-GG", "m": metri, "n": n. cantieri}], "dal": "AAAA-MM-GG"}. Poche righe (impresa × giorno)."""
+    from datetime import timedelta
+    giorni = max(1, min(int(giorni or 180), 400))
+    dal = (datetime.now(timezone.utc) - timedelta(days=giorni)).strftime("%Y-%m-%d")
+    pipeline = [
+        {"$unwind": "$log"},
+        {"$match": {"log.metri_realizzati": {"$gt": 0}, "log.data": {"$gte": dal}}},
+        {"$group": {"_id": {"i": "$log.impresa", "d": "$log.data"}, "m": {"$sum": "$log.metri_realizzati"}, "k": {"$addToSet": "$cantiere_key"}}},
+    ]
+    righe = [{"i": d["_id"]["i"] or "", "d": d["_id"]["d"], "m": round(d["m"], 1), "n": len(d["k"])}
+             async for d in cantieri_col.aggregate(pipeline)]
+    righe.sort(key=lambda x: (x["d"], x["i"]))
+    return {"righe": righe, "dal": dal, "count": len(righe)}
 
 
 @app.get("/api/cantieri/{cantiere_key:path}/log")
