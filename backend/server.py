@@ -1997,6 +1997,24 @@ async def impresa_master_sed(sess: dict = Depends(_require_session)):
     return {"qgis": qgis, "sed": sed, "lotti": sorted(lotti)}
 
 
+@app.get("/api/imprese/pozzetti")
+async def impresa_pozzetti(sess: dict = Depends(_require_session)):
+    """Pozzetti filtrati ai SOLI lotti dell'impresa (stesso scoping di /api/imprese/master-sed),
+    con le sole proprietà mostrate in mappa."""
+    doc = await _find_assignment(sess["nome"])
+    if not doc or not doc.get("active", True):
+        raise HTTPException(404, "Impresa non autorizzata")
+    lotti = {_lotto_from_source(l) for l in doc.get("lotti", []) if str(l).strip()}
+    keys = ("codice", "id", "Lotto", "Tipo", "Stato_realizzazione", "Stato_qualita")
+    feats = [
+        {"type": "Feature", "geometry": f.get("geometry"),
+         "properties": {k: f["properties"][k] for k in keys if k in f["properties"]}}
+        for f in (await _pozz_load())["features"]
+        if str((f.get("properties") or {}).get("Lotto", "")).strip().upper() in lotti
+    ]
+    return {"type": "FeatureCollection", "features": feats}
+
+
 @app.post("/api/imprese/submit")
 async def impresa_submit(payload: dict, sess: dict = Depends(_require_session)):
     """Body: {type: 'update'|'new', changes: [...]}. Il `nome` arriva dalla
