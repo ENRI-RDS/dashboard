@@ -914,6 +914,7 @@
   </div>
   <div class="topbar-right">
     <button class="topbar-back btn-mobile-hidden" onclick="exportGeoJSONLotti()" title="Esporta il tracciato del tuo lotto in formato GeoJSON">⬇ GeoJSON</button>
+    <button class="topbar-back btn-mobile-hidden" onclick="exportGeoJSONPozzetti(this)" title="Esporta i pozzetti dei tuoi lotti in formato GeoJSON">⬇ Pozzetti</button>
     <a href="imprese.html" class="topbar-back"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>Pratiche</a>
     <a href="imprese_scavi.html" class="topbar-back"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 3.5 3.5 14.5a2.121 2.121 0 0 0 3 3L17.5 6.5"/><path d="M3 21l3.5-3.5"/><path d="M16 3l5 5"/></svg>Scavi</a>
     <a href="hub.html" class="topbar-back"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>Hub</a>
@@ -1884,6 +1885,20 @@ function _downloadGeoJSON(features, filename){
   a.download = filename;
   document.body.appendChild(a); a.click(); a.remove();
   URL.revokeObjectURL(url);
+}
+// Solo pozzetti: l'endpoint restituisce già soltanto quelli dei lotti assegnati all'impresa.
+async function exportGeoJSONPozzetti(btn){
+  btn.disabled = true;
+  try {
+    const feats = (await _fetchPozzetti()).features || [];
+    if (!feats.length) { await prAlert('Nessun pozzetto presente sui lotti assegnati.', {title:'Attenzione'}); return; }
+    _downloadGeoJSON(feats, 'ENRI_Lotto_' + MY_LOTTI.join('-') + '_pozzetti.geojson');
+  } catch(e) {
+    console.warn('Export pozzetti:', e.message);
+    await prAlert('Pozzetti non disponibili al momento, riprova tra qualche secondo.', {title:'Attenzione'});
+  } finally {
+    btn.disabled = false;
+  }
 }
 async function exportGeoJSONLotti(){
   const btn = document.querySelector('[onclick="exportGeoJSONLotti()"]');
@@ -3074,7 +3089,7 @@ function _pozzNearestTratta(ll, lotto) {
 
 function _pozzPopupHtml(f, layer) {
   const p = f.properties || {}, ll = layer.getLatLng(), tratta = _pozzNearestTratta(ll, p.Lotto), C = _pozzFill(p);
-  const lab = _pozzLabel(p), impresa = IMPRESE[p.Lotto] || '';
+  const lab = _pozzLabel(p);
   const gm = `https://www.google.com/maps?q=${ll.lat.toFixed(6)},${ll.lng.toFixed(6)}`;
   const fld = (l, v) => `<div class="popup-field"><span class="popup-field-label">${l}</span><span class="popup-field-val" style="font-size:11px">${v ? _pozzEsc(v) : '—'}</span></div>`;
   return `<div class="popup-inner sed-popup">
@@ -3093,8 +3108,8 @@ function _pozzPopupHtml(f, layer) {
     </div>
     <div class="popup-body-left" style="padding:8px 14px">
       <div class="popup-grid" style="grid-template-columns:1fr 1fr">
-        ${fld('Lotto', p.Lotto)}${fld('Comune', tratta && tratta.properties.COMUNE)}${fld('Impresa', impresa)}${fld('Tipo', p.Tipo)}${fld('Realizzazione', p.Stato_realizzazione)}${fld('Qualità', p.Stato_qualita)}
-        <div class="popup-field full"><span class="popup-field-label">Codice</span><span class="popup-field-val" style="font-size:11px">${p.codice ? _pozzEsc(p.codice) : '—'}</span></div>
+        ${fld('Lotto', p.Lotto)}${fld('Comune', tratta && tratta.properties.COMUNE)}${fld('Tipo', p.Tipo)}${fld('Realizzazione', p.Stato_realizzazione)}${fld('Qualità', p.Stato_qualita)}
+        <div class="popup-field"><span class="popup-field-label">Codice</span><span class="popup-field-val" style="font-size:11px">${p.codice ? _pozzEsc(p.codice) : '—'}</span></div>
       </div>
     </div>
   </div>`;
@@ -3125,14 +3140,18 @@ function setPozzMode(m) {
 }
 const _pozzR = () => { const z = map.getZoom(); return z < 12 ? 5 : (z < 15 ? 8 : 12); };   // più grandi per facilitare la selezione (area cliccabile = raggio + tolleranza canvas)
 
+// Endpoint scoped: solo i pozzetti dei lotti assegnati.
+async function _fetchPozzetti() {
+  const apiBase = (window.ENRI && window.ENRI.apiBase) || localStorage.getItem('enri_api_base') || '';
+  const resp = await fetch(apiBase + '/api/imprese/pozzetti', { headers: { 'x-session-token': localStorage.getItem('_enri_session') || '' } });
+  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+  return resp.json();
+}
+
 async function loadPozzetti() {
   if (pozzettiLoaded) return;
   try {
-    // Endpoint scoped: solo i pozzetti dei lotti assegnati.
-    const apiBase = (window.ENRI && window.ENRI.apiBase) || localStorage.getItem('enri_api_base') || '';
-    const resp = await fetch(apiBase + '/api/imprese/pozzetti', { headers: { 'x-session-token': localStorage.getItem('_enri_session') || '' } });
-    if (!resp.ok) throw new Error('HTTP ' + resp.status);
-    const geojson = await resp.json();
+    const geojson = await _fetchPozzetti();
     pozzettiLayer = L.geoJSON(geojson, {
       pointToLayer: (f, ll) => L.circleMarker(ll, { renderer: mainRenderer, radius: _pozzR(), color: '#fff', weight: 1.5, fillColor: _pozzFill(f.properties), fillOpacity: 0.9 }),
       onEachFeature: (f, layer) => {
@@ -3804,7 +3823,7 @@ window.addEventListener('load', () => {
 
     <div class="help-section">
       <h4>⬇ Esportare il tracciato</h4>
-      <p>Il tasto <strong>GeoJSON</strong> in alto esporta il tracciato del tuo lotto (con l'opzione di includere gli attraversamenti SED) in un file da salvare sul tuo computer.</p>
+      <p>Il tasto <strong>GeoJSON</strong> in alto esporta il tracciato del tuo lotto (con l'opzione di includere gli attraversamenti SED) in un file da salvare sul tuo computer. Il tasto <strong>Pozzetti</strong> scarica un file con i soli pozzetti dei tuoi lotti.</p>
     </div>
   </div>
 </div>
