@@ -913,8 +913,7 @@
     <button class="search-btn" id="clearSearchBtn" onclick="clearSearch()" style="display:none">✕</button>
   </div>
   <div class="topbar-right">
-    <button class="topbar-back btn-mobile-hidden" onclick="exportGeoJSONLotti()" title="Esporta il tracciato del tuo lotto in formato GeoJSON">⬇ GeoJSON</button>
-    <button class="topbar-back btn-mobile-hidden" onclick="exportGeoJSONPozzetti(this)" title="Esporta i pozzetti dei tuoi lotti in formato GeoJSON">⬇ Pozzetti</button>
+    <button class="topbar-back btn-mobile-hidden" onclick="exportGeoJSON(this)" title="Esporta tratte, SED e pozzetti dei tuoi lotti in formato GeoJSON">⬇ GeoJSON</button>
     <a href="imprese.html" class="topbar-back"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>Pratiche</a>
     <a href="imprese_scavi.html" class="topbar-back"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 3.5 3.5 14.5a2.121 2.121 0 0 0 3 3L17.5 6.5"/><path d="M3 21l3.5-3.5"/><path d="M16 3l5 5"/></svg>Scavi</a>
     <a href="hub.html" class="topbar-back"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>Hub</a>
@@ -1886,47 +1885,60 @@ function _downloadGeoJSON(features, filename){
   document.body.appendChild(a); a.click(); a.remove();
   URL.revokeObjectURL(url);
 }
-// Solo pozzetti: l'endpoint restituisce già soltanto quelli dei lotti assegnati all'impresa.
-async function exportGeoJSONPozzetti(btn){
-  btn.disabled = true;
-  try {
-    const feats = (await _fetchPozzetti()).features || [];
-    if (!feats.length) { await prAlert('Nessun pozzetto presente sui lotti assegnati.', {title:'Attenzione'}); return; }
-    _downloadGeoJSON(feats, 'ENRI_Lotto_' + MY_LOTTI.join('-') + '_pozzetti.geojson');
-  } catch(e) {
-    console.warn('Export pozzetti:', e.message);
-    await prAlert('Pozzetti non disponibili al momento, riprova tra qualche secondo.', {title:'Attenzione'});
-  } finally {
-    btn.disabled = false;
-  }
+// Finestra di scelta dei layer da esportare (stesso overlay di prConfirm, quindi ESC = Annulla).
+// Ritorna l'array delle chiavi scelte, oppure null se annullato.
+function _askExportLayers(){
+  return new Promise(resolve => {
+    const ov = document.getElementById('prConfirmOverlay');
+    const opt = (v, label) => `<label style="display:flex;align-items:center;gap:10px;padding:8px 0;font-size:13px;color:var(--text);cursor:pointer"><input type="checkbox" value="${v}" style="width:16px;height:16px;accent-color:var(--retelit-blue)">${label}</label>`;
+    ov.innerHTML = `<div class="pr-confirm-box">
+      <div class="pr-confirm-title">Esporta GeoJSON</div>
+      <div class="pr-confirm-msg" style="margin-bottom:8px">Scegli cosa scaricare (un file per ogni voce).</div>
+      <div style="margin-bottom:18px">${opt('tratte','Tratte')}${opt('sed','SED (attraversamenti)')}${opt('pozzetti','Pozzetti')}</div>
+      <div class="pr-confirm-actions">
+        <button class="btn secondary" id="prConfirmCancel">Annulla</button>
+        <button class="btn" id="prConfirmOk" disabled>Scarica</button>
+      </div>
+    </div>`;
+    ov.classList.add('open');
+    const boxes = [...ov.querySelectorAll('input[type=checkbox]')];
+    const ok = document.getElementById('prConfirmOk');
+    boxes.forEach(c => c.onchange = () => { ok.disabled = !boxes.some(x => x.checked); });
+    document.getElementById('prConfirmCancel').onclick = () => { _prCloseConfirm(); resolve(null); };
+    ok.onclick = () => { _prCloseConfirm(); resolve(boxes.filter(c => c.checked).map(c => c.value)); };
+  });
 }
-async function exportGeoJSONLotti(){
-  const btn = document.querySelector('[onclick="exportGeoJSONLotti()"]');
-  if (!allFeatures || !allFeatures.length) { await prAlert('Nessun dato caricato ancora, riprova tra qualche secondo.', {title:'Attenzione'}); return; }
-  const vuoiSed = await prConfirm('Vuoi includere anche gli attraversamenti (SED) nel file esportato?', {title:'Esporta GeoJSON', okText:'Sì, includi SED', cancelText:'No, solo lotto', kind:'warn'});
-  const lottiSuffix = MY_LOTTI.join('-');
-  const tratteFeatures = allFeatures.map(f => ({...f, properties: _prepareExportProps(f, false)}));
-  _downloadGeoJSON(tratteFeatures, 'ENRI_Lotto_' + lottiSuffix + '_tratte.geojson');
-
-  if (vuoiSed) {
-    if (btn) { btn.textContent = '⏳...'; btn.disabled = true; }
-    try {
-      const scoped = await _loadScopedGeo();
-      const sedFeatures = ((scoped.sed && scoped.sed.features) || [])
-        .filter(f => MY_LOTTI.includes(f.properties.LOTTO))
-        .map(f => ({...f, properties: _prepareExportProps(f, true)}));
-      if (sedFeatures.length) {
-        // Piccolo ritardo tra i due download: alcuni browser bloccano download multipli simultanei.
-        await new Promise(r => setTimeout(r, 400));
-        _downloadGeoJSON(sedFeatures, 'ENRI_Lotto_' + lottiSuffix + '_sed.geojson');
+const _EXPORT_LAYERS = {
+  tratte: { label: 'Tratte', get: async () => (allFeatures || []).map(f => ({...f, properties: _prepareExportProps(f, false)})) },
+  sed: { label: 'SED', get: async () => (((await _loadScopedGeo()).sed || {}).features || [])
+    .filter(f => MY_LOTTI.includes(f.properties.LOTTO))
+    .map(f => ({...f, properties: _prepareExportProps(f, true)})) },
+  // l'endpoint restituisce già soltanto i pozzetti dei lotti assegnati
+  pozzetti: { label: 'Pozzetti', get: async () => (await _fetchPozzetti()).features || [] },
+};
+async function exportGeoJSON(btn){
+  const scelte = await _askExportLayers();
+  if (!scelte) return;
+  btn.textContent = '⏳...'; btn.disabled = true;
+  const mancanti = [];
+  let scaricati = 0;
+  try {
+    for (const k of scelte) {
+      try {
+        const feats = await _EXPORT_LAYERS[k].get();
+        if (!feats.length) { mancanti.push(_EXPORT_LAYERS[k].label); continue; }
+        // Piccolo ritardo tra i download: alcuni browser bloccano download multipli simultanei.
+        if (scaricati++) await new Promise(r => setTimeout(r, 400));
+        _downloadGeoJSON(feats, 'ENRI_Lotto_' + MY_LOTTI.join('-') + '_' + k + '.geojson');
+      } catch(e) {
+        console.warn('Export GeoJSON ' + k + ':', e.message);
+        mancanti.push(_EXPORT_LAYERS[k].label);
       }
-    } catch(e) {
-      console.warn('Export GeoJSON: SED non disponibile,', e.message);
-      await prAlert('Attraversamenti (SED) non disponibili al momento, esportato solo il tracciato del lotto.', {title:'Attenzione'});
-    } finally {
-      if (btn) { btn.textContent = '⬇ GeoJSON'; btn.disabled = false; }
     }
+  } finally {
+    btn.textContent = '⬇ GeoJSON'; btn.disabled = false;
   }
+  if (mancanti.length) await prAlert('Dati non disponibili per: ' + mancanti.join(', ') + '. Riprova tra qualche secondo.', {title:'Attenzione'});
 }
 
 function getColor(stato){ return STATO_COLORS[stato]||'#6B7685'; }
@@ -3823,7 +3835,7 @@ window.addEventListener('load', () => {
 
     <div class="help-section">
       <h4>⬇ Esportare il tracciato</h4>
-      <p>Il tasto <strong>GeoJSON</strong> in alto esporta il tracciato del tuo lotto (con l'opzione di includere gli attraversamenti SED) in un file da salvare sul tuo computer. Il tasto <strong>Pozzetti</strong> scarica un file con i soli pozzetti dei tuoi lotti.</p>
+      <p>Il tasto <strong>GeoJSON</strong> in alto apre una finestra in cui scegliere cosa scaricare dei tuoi lotti: tratte, SED (attraversamenti) e pozzetti, un file per ogni voce.</p>
     </div>
   </div>
 </div>
