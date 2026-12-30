@@ -231,14 +231,31 @@
   }
   @keyframes spin { to { transform:rotate(360deg); } }
 
-  /* ── Layout compatto: tutte le card senza scroll ── */
-  .main { max-width:1440px; padding:16px 24px; gap:16px; }
-  .hub-header { gap:0; border-bottom:0; padding-bottom:0; }
+  /* ── Layout: 3 card principali + 2 pannelli a righe ── */
+  .main { max-width:1200px; padding:20px 24px; gap:16px; }
+  .hub-header { gap:0; }
   .hub-title { font-size:32px; }
   .hub-sub { font-size:14px; }
-  .section-title { font-size:20px; margin-bottom:-8px; }
-  .cards-grid { gap:16px; }
-  .nav-card { min-height:120px; padding:16px 20px; }
+  .section-title { font-size:20px; margin-bottom:-4px; }
+  .cards-grid { gap:14px; }
+  .nav-card { min-height:96px; padding:16px; gap:14px; }
+  .card-title { font-size:18px; }
+  .card-desc { font-size:13px; }
+  .panels { display:grid; grid-template-columns:1fr 1fr; gap:18px; align-items:stretch; }
+  .panel { background:var(--bg-1); border:1px solid var(--border-1); border-radius:12px; padding:14px 16px 6px; }
+  .panel-title { font-size:22px; font-weight:700; color:var(--fg-1); margin-bottom:4px; }
+  .panel .nav-card { border:0; border-radius:8px; min-height:72px; padding:10px 4px; }
+  .panel .nav-card ~ .nav-card { border-top:1px solid var(--border-1); border-radius:0; }
+  .panel .nav-card ~ #adminCard { border-top:2px solid var(--border-2); }
+  .panel .nav-card:hover { box-shadow:none; background:var(--bg-2); }
+  .panel .nav-card:focus-visible { box-shadow:var(--shadow-focus); }
+  .panel .card-icon { align-self:center; }
+  .panel .card-title { font-size:16px; }
+  .panel .card-head { margin-bottom:2px; }
+  .panel .card-badge { flex-shrink:0; padding:5px 12px; }
+  .impresa-mode .panels { display:none; }
+  @media(max-width:860px) { .panels { grid-template-columns:1fr; } }
+  @media(max-width:420px) { .panel .card-badge { display:none; } }
 </style>
 </head>
 <body>
@@ -280,7 +297,7 @@
         </div>
       <div class="card-body">
         <div class="card-head"><div class="card-title">Progettazione</div></div>
-        <div class="card-desc">Monitora pratiche, scadenze e autorizzazioni.</div>
+        <div class="card-desc">Pratiche autorizzative per ente e lotto: stato, date e scadenze.</div>
       </div>
       <div class="card-arrow">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
@@ -295,7 +312,7 @@
         </div>
       <div class="card-body">
         <div class="card-head"><div class="card-title">Avanzamento Lavori</div><span id="scaviBadge" class="card-badge" style="display:none"></span></div>
-        <div class="card-desc">Segui cantieri, avanzamento e criticità.</div>
+        <div class="card-desc">Cantieri di scavo: stato e metri realizzati per lotto e impresa.</div>
       </div>
       <div class="card-arrow">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
@@ -312,7 +329,7 @@
         </div>
       <div class="card-body">
         <div class="card-head"><div class="card-title">Mappa Infrastruttura</div></div>
-        <div class="card-desc">Esplora i lotti e lo stato delle tratte.</div>
+        <div class="card-desc">Visualizza i dati geografici del progetto: tratte, SED e pozzetti.</div>
       </div>
       <div class="card-arrow">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
@@ -321,9 +338,9 @@
 
   </div>
 
-  <h2 class="section-title" data-section-title>Autorizzazioni e sopralluoghi</h2>
-  <div class="cards-grid">
-
+  <div class="panels">
+    <section class="panel">
+      <h2 class="panel-title" data-section-title>Supporto operativo</h2>
     <a id="polCard" href="polizze_convenzioni.html" class="nav-card card-pol">
       <div class="card-icon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -333,13 +350,12 @@
         </div>
       <div class="card-body">
         <div class="card-head"><div class="card-title">Polizze &amp; Convenzioni</div></div>
-        <div class="card-desc">Consulta polizze e convenzioni per lotto.</div>
+        <div class="card-desc">Convenzioni e polizze richieste dagli enti, con le relative date.</div>
       </div>
       <div class="card-arrow">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
         </div>
     </a>
-
     <a id="soprCard" href="sopralluoghi.html" class="nav-card card-sopr">
       <div class="card-icon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -350,13 +366,27 @@
         </div>
       <div class="card-body">
         <div class="card-head"><div class="card-title">Verbale di Sopralluogo</div></div>
-        <div class="card-desc">Redigi e scarica i verbali.</div>
+        <div class="card-desc">Compila, archivia ed esporta i verbali di sopralluogo.</div>
       </div>
       <div class="card-arrow">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
         </div>
     </a>
-
+    <a href="agenda.html" class="nav-card card-ai" id="agendaCard" style="display:none">
+      <div class="card-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <rect x="3" y="4" width="18" height="17" rx="2"/>
+            <path d="M3 9h18M8 2v4M16 2v4"/>
+          </svg>
+        </div>
+      <div class="card-body">
+        <div class="card-head"><div class="card-title">Agenda Enti</div></div>
+        <div class="card-desc">Programma gli incontri con gli enti e seguine l’esito.</div>
+      </div>
+      <div class="card-arrow">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+        </div>
+    </a>
     <a id="issueCard" href="issue.html" class="nav-card card-admin" style="display:none;">
       <div class="card-icon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -365,19 +395,17 @@
           </svg>
         </div>
       <div class="card-body">
-        <div class="card-head"><div class="card-title">Registro Issue</div><span class="card-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Riservato</span></div>
-        <div class="card-desc">Traccia anomalie e segnalazioni.</div>
+        <div class="card-head"><div class="card-title">Registro Issue</div></div>
+        <div class="card-desc">Registra anomalie e segnalazioni, con priorità e stato.</div>
       </div>
+      <span class="card-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Riservato</span>
       <div class="card-arrow">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
         </div>
     </a>
-
-  </div>
-
-  <h2 class="section-title" data-section-title>Pianificazione e gestione</h2>
-  <div class="cards-grid">
-
+    </section>
+    <section class="panel">
+      <h2 class="panel-title" data-section-title>Pianificazione e gestione</h2>
     <a href="https://enri-rds.github.io/dashboard/milestone.html" class="nav-card card-mile" id="milestoneCard">
       <div class="card-icon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -389,29 +417,27 @@
         </div>
       <div class="card-body">
         <div class="card-head"><div class="card-title">Milestone di Progetto</div></div>
-        <div class="card-desc">Controlla scadenze e milestone per lotto.</div>
+        <div class="card-desc">Scadenze contrattuali e delle imprese per lotto e cluster.</div>
       </div>
       <div class="card-arrow">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
         </div>
     </a>
-
-    <a href="agenda.html" class="nav-card card-ai" id="agendaCard" style="display:none">
+    <a id="statoLottiCard" href="stato_lotti.html" class="nav-card card-mile" style="display:none;">
       <div class="card-icon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-            <rect x="3" y="4" width="18" height="17" rx="2"/>
-            <path d="M3 9h18M8 2v4M16 2v4"/>
+            <path d="M3 3v18h18"/><path d="M18.7 8l-5.3 5.3-3-3L4 16.7"/>
           </svg>
         </div>
       <div class="card-body">
-        <div class="card-head"><div class="card-title">Agenda Enti</div></div>
-        <div class="card-desc">Gestisci gli appuntamenti con gli enti.</div>
+        <div class="card-head"><div class="card-title">Stato Lotti</div></div>
+        <div class="card-desc">Scostamenti dal piano, ritardi e azioni suggerite per lotto.</div>
       </div>
+      <span class="card-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Riservato</span>
       <div class="card-arrow">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
         </div>
     </a>
-
     <a id="adminCard" href="admin.html" class="nav-card card-admin" style="display:none;">
       <div class="card-icon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -420,29 +446,15 @@
           </svg>
         </div>
       <div class="card-body">
-        <div class="card-head"><div class="card-title">Pannello Gestione</div><span class="card-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Riservato</span></div>
-        <div class="card-desc">Carica e sincronizza i dati della dashboard.</div>
+        <div class="card-head"><div class="card-title">Pannello Gestione</div></div>
+        <div class="card-desc">Carica i dati, approva gli invii delle imprese, assegna i lotti.</div>
       </div>
+      <span class="card-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Riservato</span>
       <div class="card-arrow">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
         </div>
     </a>
-
-    <a id="statoLottiCard" href="stato_lotti.html" class="nav-card card-mile" style="display:none;">
-      <div class="card-icon">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-            <path d="M3 3v18h18"/><path d="M18.7 8l-5.3 5.3-3-3L4 16.7"/>
-          </svg>
-        </div>
-      <div class="card-body">
-        <div class="card-head"><div class="card-title">Stato Lotti</div><span class="card-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Riservato</span></div>
-        <div class="card-desc">Confronta avanzamento e milestone per lotto.</div>
-      </div>
-      <div class="card-arrow">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-        </div>
-    </a>
-
+    </section>
   </div>
 
   <!-- AREA IMPRESA -->
@@ -605,6 +617,13 @@ function _showHub(nome) {
   }
 
   function _reveal() {
+    let visibili = 0;
+    document.querySelectorAll('.panel').forEach(p => {
+      const vuoto = [...p.querySelectorAll('.nav-card')].every(c => c.style.display === 'none');
+      p.style.display = vuoto ? 'none' : '';
+      if (!vuoto) visibili++;
+    });
+    if (visibili === 1) document.querySelector('.panels').style.gridTemplateColumns = '1fr';
     document.getElementById('initSpinner').style.opacity = '0';
     setTimeout(() => { document.getElementById('initSpinner').style.display = 'none'; }, 300);
     document.getElementById('hubContent').style.display = '';
@@ -824,5 +843,3 @@ async function _handleLogin() {
 </script>
 </body>
 </html>
-
-```
