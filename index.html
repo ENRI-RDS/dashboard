@@ -1020,7 +1020,7 @@ window.loadExcelJS = (function(){
     <div class="divider-v"></div>
     <div class="nb-title"><small>Progetto ENRI</small><strong>Avanzamento progettazione</strong></div>
   </div>
-  <nav class="nb-tabs"><a href="index.html?direct=1" aria-current="page">Progettazione</a><a href="scavi.html">Lavori</a><a href="mappa.html">Mappa</a></nav>
+  <nav class="nb-tabs"><a href="index.html?direct=1" aria-current="page">Progettazione</a><a href="scavi.html">Scavi</a><a href="mappa.html">Mappa</a></nav>
   <div class="topbar-right">
     <div id="statusWidget" style="display:none;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:3px 10px;border-radius:7px;background:rgba(255,255,255,.08);border:1px solid var(--retelit-blue-50);min-width:72px;line-height:1.15;cursor:default">
       <span id="statusBadge" style="font-size:10px;font-family:var(--font-mono);color:var(--retelit-sky);font-weight:600">Caricamento</span>
@@ -2692,23 +2692,15 @@ function _showUserBadge(nome) {
   const topbarLeft = document.querySelector('.topbar-right'); // badge a destra: non sposta le tab
   if (topbarLeft && !topbarLeft.querySelector('.badge.ok')) {
     const wrap = document.createElement('div');
-    wrap.style.cssText = 'display:flex;flex-direction:column;align-items:flex-start;gap:4px';
+    wrap.className = 'nb-user';
 
     const badge = document.createElement('span');
     badge.className = 'badge ok';
-    badge.style.cssText = 'font-size:11px;padding:3px 10px;cursor:default';
-    badge.textContent = '👤 ' + nome;
+    badge.textContent = nome;
 
     const logoutBtn = document.createElement('button');
     logoutBtn.textContent = 'Esci';
-    logoutBtn.style.cssText = `
-      font-size:9px;padding:2px 8px;border-radius:5px;cursor:pointer;
-      background:transparent;color:#C0392B;border:1px solid #C0392B44;
-      font-family:'Raleway',sans-serif;font-weight:600;
-      letter-spacing:.03em;transition:all .15s;
-    `;
-    logoutBtn.onmouseover = () => { logoutBtn.style.background='#C0392B0D'; logoutBtn.style.borderColor='#C0392B'; };
-    logoutBtn.onmouseout  = () => { logoutBtn.style.background='transparent'; logoutBtn.style.borderColor='#C0392B44'; };
+    logoutBtn.className = 'nb-btn plain';
     logoutBtn.onclick = () => {
       if (!confirm('Vuoi uscire?')) return;
       localStorage.removeItem('_enri_user');
@@ -5298,20 +5290,10 @@ function _emShowManualBadge(ts) {
   const d = ts ? new Date(ts).toLocaleDateString('it-IT',{day:'2-digit',month:'2-digit',year:'numeric'}) : '';
   const wrap = document.createElement('div');
   wrap.id = 'emManualBadge';
-  wrap.style.cssText = 'display:inline-flex;align-items:center;gap:4px;';
+  wrap.className = 'nb-user';
   wrap.innerHTML =
-    `<span title="Dati inseriti manualmente — clicca ✎ per modificare" onclick="apriEditManuale()"
-      style="display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:5px;
-      background:#1A7D9918;border:1px solid #1A7D9955;font-size:10px;font-family:'JetBrains Mono',monospace;
-      color:#1A7D99;font-weight:600;white-space:nowrap;cursor:pointer">
-      ✎ Dati manuali${d ? ' · '+d : ''}
-    </span>
-    <button onclick="ripristinaCSV()" title="Ripristina dati CSV originali"
-      style="display:inline-flex;align-items:center;padding:3px 8px;border-radius:5px;
-      background:#fce8e8;border:1px solid #C0392B44;color:#C0392B;font-size:10px;
-      font-family:'JetBrains Mono',monospace;font-weight:700;cursor:pointer;white-space:nowrap;line-height:1">
-      ↺ Reset
-    </button>`;
+    `<button type="button" class="nb-btn" title="Dati inseriti manualmente, clicca per modificare" onclick="apriEditManuale()">Dati manuali${d ? ' · '+d : ''}</button>
+    <button type="button" class="nb-btn plain" onclick="ripristinaCSV()" title="Ripristina dati CSV originali">Reset</button>`;
   const topRight = document.querySelector('.topbar-right');
   if (topRight) topRight.insertBefore(wrap, topRight.firstChild);
 }
