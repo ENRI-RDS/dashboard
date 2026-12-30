@@ -1572,6 +1572,10 @@ def _build_pratica(rows: list) -> str:
     return " | ".join(parts)
 
 
+def _pratica_key(r) -> tuple:
+    return (_norm(r.get("ENTE")), _norm(r.get("PRATICA")))
+
+
 def _compute_tratta_summary(master_df: "pd.DataFrame") -> dict:
     """Per ogni TRATTA_ID calcola: STATO_AUTORIZZAZIONE, STATO_NULLAOSTA,
     STATO_ORDINANZA, LAVORABILE, MOTIVO_NO, PRATICA, STATO_LEGENDA, ENTE."""
@@ -1594,7 +1598,9 @@ def _compute_tratta_summary(master_df: "pd.DataFrame") -> dict:
         # se invece NO COMPETENZA è l'unica pratica presente, la tratta è
         # semplicemente in attesa che la nuova pratica venga aperta.
         aut_rows = [r for r in rows if _norm(r.get("TIPO_PERMESSO")) == "AUTORIZZAZIONE"]
-        aut_rows_attive = [r for r in aut_rows if _norm(r.get("STATO_PERMESSO")) != "NO COMPETENZA"]
+        # Va scartata l'intera pratica chiusa in NO COMPETENZA (anche le sue righe storiche).
+        ultimo = {_pratica_key(r): _norm(r.get("STATO_PERMESSO")) for r in aut_rows}
+        aut_rows_attive = [r for r in aut_rows if ultimo[_pratica_key(r)] != "NO COMPETENZA"]
         if aut_rows_attive:
             aut_row_corrente = aut_rows_attive[-1]
             stato_aut = _norm(aut_row_corrente.get("STATO_PERMESSO"))
@@ -6843,11 +6849,14 @@ def _permessi_eventi_calc(master: "pd.DataFrame", riep: "pd.DataFrame") -> list:
     need = ("TRATTA_ID", "TIPO_PERMESSO", "STATO_PERMESSO", "DATA_APPROVAZIONE")
     if any(c not in master.columns for c in need):
         return []
-    m = master[list(need)].fillna("")
+    m = master[list(need) + [c for c in ("ENTE", "PRATICA") if c in master.columns]].fillna("")
     tid = m["TRATTA_ID"].astype(str).str.strip()
     tipo = m["TIPO_PERMESSO"].map(_norm)
     stato = m["STATO_PERMESSO"].map(_norm)
-    mask = (tid != "") & (tipo == "AUTORIZZAZIONE") & (stato != "NO COMPETENZA")
+    chiavi = list(zip(tid, (_pratica_key(r) for r in m.to_dict(orient="records"))))
+    ultimo = {k: s for k, s, t in zip(chiavi, stato, tipo) if t == "AUTORIZZAZIONE"}
+    attiva = pd.Series([ultimo.get(k) != "NO COMPETENZA" for k in chiavi], index=m.index)
+    mask = (tid != "") & (tipo == "AUTORIZZAZIONE") & attiva
     last = pd.DataFrame({"t": tid[mask], "s": stato[mask], "r": m.loc[mask, "DATA_APPROVAZIONE"]}).drop_duplicates("t", keep="last")
     last = last[last["s"] == "OTTENUTO"]
     appr: dict = {}
