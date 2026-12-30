@@ -3394,7 +3394,7 @@ function openModal(lotto, statiMetri, totale) {
     const m = g.stati.reduce((s, st) => s + (statiMetri[st] || 0), 0);
     if (!m) return;
     const pct = totale > 0 ? m/totale*100 : 0;
-    const nPG = new Set(allPrats.filter(p => g.stati.includes(p.stato)).map(p => p.codice)).size;
+    const nPG = new Set(allPrats.filter(p => p.codice.startsWith('AUT/') && g.stati.includes(p.stato)).map(p => p.codice)).size;
     const label = [pct.toFixed(1)+'%', nPG>0?'('+nPG+')':''].filter(Boolean).join(' ');
     const pctSpanStyle = ` style="left:50%;transform:translate(-50%,-50%)"`;
 
@@ -3566,7 +3566,7 @@ function openModalCluster(cl, statiMap, totale) {
     const m = g.stati.reduce((s,st) => s+(statiMap[st]||0), 0);
     if (!m) return;
     const pct = totale > 0 ? m/totale*100 : 0;
-    const nPG = clPrats.filter(p => g.stati.includes(p.stato)).length;
+    const nPG = new Set(clPrats.filter(p => p.codice.startsWith('AUT/') && g.stati.includes(p.stato)).map(p => p.codice)).size;
     const inside = [pct.toFixed(1)+'%', nPG>0?'('+nPG+')':''].filter(Boolean).join(' ');
     const pctSpanStyle = ` style="left:50%;transform:translate(-50%,-50%)"`;
     barreHtml += `<div class="modal-bar-row">
