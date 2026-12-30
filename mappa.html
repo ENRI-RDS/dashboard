@@ -56,6 +56,17 @@
   .topbar-back{font-size:12px;color:var(--retelit-sky);font-weight:600;text-decoration:none;display:flex;align-items:center;gap:4px;padding:4px 10px;border-radius:8px;border:1px solid var(--retelit-sky);transition:background .15s;background:transparent;cursor:pointer;}
   .topbar-back:hover{background:rgba(65,187,217,.1);}
   .topbar-right{margin-left:auto;display:flex;align-items:center;gap:10px;}
+  /* Menu Esporta + azioni topbar */
+  .topbar-back.plain{border-color:transparent;color:#fff;}
+  .topbar-back.primary{background:var(--retelit-sky);color:var(--retelit-blue);font-weight:700;padding:6px 16px;}
+  .topbar-back.primary:hover{background:var(--retelit-sky);opacity:.9;}
+  .neg-dot{width:8px;height:8px;border-radius:50%;background:#e5484d;margin-right:2px;}
+  .exp-menu{display:none;position:absolute;top:calc(100% + 10px);right:0;min-width:200px;background:#fff;border-radius:12px;box-shadow:0 12px 32px rgba(4,63,117,.28);padding:8px 0;z-index:5000;}
+  .exp-menu.open{display:block;}
+  .exp-menu button{display:flex;align-items:center;gap:12px;width:100%;font:inherit;font-size:13px;color:#1b2b3a;background:transparent;border:0;padding:9px 16px;cursor:pointer;text-align:left;}
+  .exp-menu button:hover{background:#eef2f6;}
+  .exp-menu svg{width:16px;height:16px;color:var(--retelit-blue);}
+  .pz-check{display:flex;align-items:center;gap:8px;font-size:12.5px;margin-top:12px;cursor:pointer;}
   /* Export pozzetti (topbar) */
   .pz-wrap{position:relative;}
   .pz-panel{display:none;position:absolute;top:calc(100% + 10px);right:0;width:264px;background:#fff;color:#1b2b3a;border-radius:12px;box-shadow:0 12px 32px rgba(4,63,117,.28);padding:16px;z-index:5000;}
@@ -289,10 +300,12 @@
     .btn-back{ font-size:11px; padding:7px 14px; min-height:40px; border-radius:8px; }
     /* Nasconde su mobile: GeoJSON, Progettazione, Help */
     .btn-mobile-hidden,
-    button.topbar-back[onclick="exportGeoJSON()"],
-    button.topbar-back[onclick="generaReportAWS()"],
+    #expItemTracciato,
+    #expItemAws,
     a.btn-back[href="index.html?direct=1"],
     .help-btn { display:none !important; }
+    .pz-panel{ position:fixed; top:60px; left:10px; right:10px; width:auto; }
+    .pz-panel::before{ display:none; }
 
     /* ── Layout: mappa a schermo pieno ── */
     .wrap{ flex-direction:column; }
@@ -897,9 +910,17 @@
     <button class="search-btn" id="clearSearchBtn" onclick="clearSearch()" style="display:none">&times;</button>
   </div>
   <div class="topbar-right">
-    <button class="topbar-back" id="deniedBtn" onclick="openDeniedModal()" title="Seleziona le pratiche da mostrare come DENIED nel Report AWS">⛔ Negati <span id="deniedCount">0</span></button>
-    <div class="pz-wrap" id="pozzExpWrap">
-      <button class="topbar-back" id="pozzExpBtn" onclick="togglePozzExport(event)" title="Esporta solo i pozzetti (KMZ / GeoJSON), per lotto o tutti">⬇ Pozzetti</button>
+    <a href="hub.html" class="topbar-back plain">&larr; Hub</a>
+    <div class="divider-v"></div>
+    <button class="topbar-back plain" id="deniedBtn" onclick="openDeniedModal()" title="Seleziona le pratiche da mostrare come DENIED nel Report AWS"><span class="neg-dot"></span>Negati <span id="deniedCount">0</span></button>
+    <div class="pz-wrap" id="expWrap">
+      <button class="topbar-back" id="esportaBtn" onclick="toggleExportMenu(event)" aria-haspopup="true">Esporta &#9662;</button>
+      <div class="exp-menu" id="expMenu">
+        <div class="pz-lbl" style="margin:4px 16px 6px">Esporta dati</div>
+        <button type="button" onclick="openExportPanel(event,'pozzExpPanel')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>Pozzetti</button>
+        <button type="button" id="expItemAws" onclick="closeExports(); generaReportAWS()" title="PowerPoint con uno screenshot mappa per cluster"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>Report AWS</button>
+        <button type="button" id="expItemTracciato" onclick="openExportPanel(event,'trkExpPanel')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>GeoJSON</button>
+      </div>
       <div class="pz-panel" id="pozzExpPanel" onclick="event.stopPropagation()">
         <div class="pz-title">Esporta pozzetti</div>
         <div class="pz-sub">Solo pozzetti, senza tratte né SED</div>
@@ -912,11 +933,21 @@
         </div>
         <button type="button" class="pz-go" id="pozzExpGo" onclick="exportPozzettiXlsx()">Scarica</button>
       </div>
+      <div class="pz-panel" id="trkExpPanel" onclick="event.stopPropagation()">
+        <div class="pz-title">Esporta tracciato</div>
+        <div class="pz-sub">Tratte con dati pratica e cantiere</div>
+        <label class="pz-lbl" for="trkExpLotto">Lotto</label>
+        <select class="pz-sel" id="trkExpLotto"></select>
+        <label class="pz-lbl">Formato</label>
+        <div class="pz-seg">
+          <button type="button" class="on" data-fmt="kmz" onclick="setTrkExpFmt('kmz')">KMZ</button>
+          <button type="button" data-fmt="geojson" onclick="setTrkExpFmt('geojson')">GeoJSON</button>
+        </div>
+        <label class="pz-check"><input type="checkbox" id="trkExpSed"> Includi attraversamenti (SED)</label>
+        <button type="button" class="pz-go" id="trkExpGo" onclick="exportTracciato()">Scarica</button>
+      </div>
     </div>
-    <button class="topbar-back" id="reportAwsBtn" onclick="generaReportAWS()" title="Genera un PowerPoint con uno screenshot mappa per cluster (modalità Progettazione)">Report AWS</button>
-    <button class="topbar-back" onclick="exportGeoJSON()" title="Esporta il tracciato (o i lotti filtrati) in formato GeoJSON">⬇ GeoJSON</button>
-    <a href="hub.html" class="topbar-back">&larr; Hub</a>
-    <a href="index.html?direct=1" class="topbar-back">Progettazione</a>
+    <a href="index.html?direct=1" class="topbar-back primary">Progettazione</a>
     <button class="help-btn" onclick="openHelp()" title="Guida alla Mappa">?</button>
   </div>
 </div>
@@ -1835,49 +1866,118 @@ function _prepareExportProps(f, isSed, cantiereMap){
   }
   return props;
 }
-function _downloadGeoJSON(features, filename){
-  const fc = { type: 'FeatureCollection', features };
-  const blob = new Blob([JSON.stringify(fc)], { type: 'application/geo+json' });
+function _downloadBlob(blob, filename){
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
+  a.href = url; a.download = filename;
   document.body.appendChild(a); a.click(); a.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
-async function exportGeoJSON(){
-  const btn = document.querySelector('[onclick="exportGeoJSON()"]');
-  if (!allFeatures || !allFeatures.length) { alert('Nessun dato caricato ancora, riprova tra qualche secondo.'); return; }
-  if (!RO_CANTIERI.length) { await _roLoadCantieri(); } // di norma già caricato all'avvio pagina, fallback di sicurezza
-  const cantiereMap = _cantiereByTratta();
-  const lottiScope = selectedLotti.size ? [...selectedLotti] : null; // null = tutti i lotti
-  const lottiSuffix = lottiScope ? lottiScope.join('-') : 'Tutti';
-  const tratte = lottiScope ? allFeatures.filter(f => lottiScope.includes(f.properties.LOTTO)) : allFeatures;
-  const tratteFeatures = tratte.map(f => ({...f, properties: _prepareExportProps(f, false, cantiereMap)}));
-  _downloadGeoJSON(tratteFeatures, 'ENRI_Lotto_' + lottiSuffix + '_tratte.geojson');
-
-  const vuoiSed = confirm('Vuoi includere anche gli attraversamenti (SED) in un secondo file?');
-  if (vuoiSed) {
-    if (btn) { btn.textContent = '⏳...'; btn.disabled = true; }
-    try {
-      const geojson = await fetchWithSWR('SED_classificato.geojson', { isJson: true, direct: true });
-      const sedFeatures = (geojson.features || [])
-        .filter(f => !lottiScope || lottiScope.includes(f.properties.LOTTO))
-        .map(f => ({...f, properties: _prepareExportProps(f, true, null)}));
-      if (sedFeatures.length) {
-        // Piccolo ritardo tra i due download: alcuni browser bloccano download multipli simultanei.
-        await new Promise(r => setTimeout(r, 400));
-        _downloadGeoJSON(sedFeatures, 'ENRI_Lotto_' + lottiSuffix + '_sed.geojson');
-      } else {
-        alert('Nessun attraversamento (SED) trovato per il/i lotto/i selezionato/i.');
-      }
-    } catch(e) {
-      console.warn('Export GeoJSON: SED non disponibile,', e.message);
-      alert('Attraversamenti (SED) non disponibili al momento, esportato solo il tracciato.');
-    } finally {
-      if (btn) { btn.textContent = '⬇ GeoJSON'; btn.disabled = false; }
-    }
+function _downloadGeoJSON(features, filename){
+  _downloadBlob(new Blob([JSON.stringify({ type: 'FeatureCollection', features })], { type: 'application/geo+json' }), filename);
+}
+function _kmlEsc(v){
+  return String(v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+}
+function _kmlGeom(g){
+  if (!g) return '';
+  const pts = cs => cs.map(c => c[0] + ',' + c[1]).join(' ');
+  const line = cs => '<LineString><tessellate>1</tessellate><coordinates>' + pts(cs) + '</coordinates></LineString>';
+  const poly = rings => '<Polygon>' + rings.map((r, i) => { const t = i ? 'innerBoundaryIs' : 'outerBoundaryIs';
+    return '<' + t + '><LinearRing><coordinates>' + pts(r) + '</coordinates></LinearRing></' + t + '>'; }).join('') + '</Polygon>';
+  const multi = a => '<MultiGeometry>' + a.join('') + '</MultiGeometry>';
+  const point = c => '<Point><coordinates>' + c[0] + ',' + c[1] + '</coordinates></Point>';
+  switch (g.type) {
+    case 'Point': return point(g.coordinates);
+    case 'MultiPoint': return multi(g.coordinates.map(point));
+    case 'LineString': return line(g.coordinates);
+    case 'MultiLineString': return multi(g.coordinates.map(line));
+    case 'Polygon': return poly(g.coordinates);
+    case 'MultiPolygon': return multi(g.coordinates.map(poly));
+    default: return '';
   }
+}
+function _kmlFolder(nome, features, isSed){
+  return '<Folder><name>' + _kmlEsc(nome) + '</name>' + features.map(f => {
+    const p = f.properties || {};
+    const hex = String(isSed ? '#043F75' : getColor(p.STATO_AUTORIZZAZIONE)).replace('#', '');
+    const col = 'ff' + hex.slice(4, 6) + hex.slice(2, 4) + hex.slice(0, 2); // KML: aabbggrr
+    const data = Object.entries(p).filter(([, v]) => v !== null && v !== '')
+      .map(([k, v]) => '<Data name="' + _kmlEsc(k) + '"><value>' + _kmlEsc(typeof v === 'object' ? JSON.stringify(v) : v) + '</value></Data>').join('');
+    return '<Placemark><name>' + _kmlEsc(p.TRATTA_ID || nome) + '</name><Style><LineStyle><color>' + col + '</color><width>3</width></LineStyle><IconStyle><color>' + col + '</color></IconStyle></Style><ExtendedData>' + data + '</ExtendedData>' + _kmlGeom(f.geometry) + '</Placemark>';
+  }).join('') + '</Folder>';
+}
+
+// ── Menu Esporta (topbar) + pannello export tracciato ────────────────────────
+let _trkExpFmt = 'kmz';
+function closeExports(){
+  ['expMenu', 'pozzExpPanel', 'trkExpPanel'].forEach(id => document.getElementById(id).classList.remove('open'));
+}
+function toggleExportMenu(ev){
+  ev.stopPropagation();
+  const open = !document.querySelector('#expWrap .open');
+  closeExports();
+  document.getElementById('expMenu').classList.toggle('open', open);
+}
+function openExportPanel(ev, id){
+  ev.stopPropagation();
+  closeExports();
+  if (id === 'pozzExpPanel') { togglePozzExport(); return; }
+  _fillTrkLotti();
+  document.getElementById(id).classList.add('open');
+}
+// Ripropone il filtro lotto della sidebar come scelta preselezionata
+function _fillTrkLotti(){
+  const sel = document.getElementById('trkExpLotto');
+  const attivi = [...selectedLotti].map(String);
+  const lotti = [...new Set(allFeatures.map(f => String(f.properties.LOTTO)))].sort((a, b) => a.localeCompare(b, 'it', { numeric: true }));
+  sel.innerHTML = '';
+  sel.add(new Option('Tutti i lotti', ''));
+  if (attivi.length > 1) sel.add(new Option('Filtro attivo (' + attivi.join(', ') + ')', '*'));
+  lotti.forEach(l => sel.add(new Option('Lotto ' + l, l)));
+  sel.value = attivi.length > 1 ? '*' : (attivi[0] || '');
+}
+function setTrkExpFmt(f){
+  _trkExpFmt = f;
+  document.querySelectorAll('#trkExpPanel .pz-seg button').forEach(b => b.classList.toggle('on', b.dataset.fmt === f));
+}
+async function exportTracciato(){
+  if (!allFeatures || !allFeatures.length) { alert('Nessun dato caricato ancora, riprova tra qualche secondo.'); return; }
+  const btn = document.getElementById('trkExpGo');
+  const v = document.getElementById('trkExpLotto').value, fmt = _trkExpFmt;
+  const scope = v === '*' ? [...selectedLotti].map(String) : (v ? [v] : null); // null = tutti
+  const nome = 'ENRI_Lotto_' + (scope ? scope.join('-') : 'Tutti');
+  const inScope = f => !scope || scope.includes(String(f.properties.LOTTO));
+  btn.disabled = true; btn.textContent = 'Preparazione…';
+  try {
+    if (!RO_CANTIERI.length) await _roLoadCantieri();
+    const cantiereMap = _cantiereByTratta();
+    const tratte = allFeatures.filter(inScope).map(f => ({...f, properties: _prepareExportProps(f, false, cantiereMap)}));
+    let sed = [];
+    if (document.getElementById('trkExpSed').checked) {
+      try {
+        const geojson = await fetchWithSWR('SED_classificato.geojson', { isJson: true, direct: true });
+        sed = (geojson.features || []).filter(inScope).map(f => ({...f, properties: _prepareExportProps(f, true, null)}));
+        if (!sed.length) alert('Nessun attraversamento (SED) per la selezione: esporto solo il tracciato.');
+      } catch (e) {
+        console.warn('Export tracciato: SED non disponibile,', e.message);
+        alert('Attraversamenti (SED) non disponibili, esporto solo il tracciato.');
+      }
+    }
+    if (fmt === 'kmz') {
+      // JSZip è incluso in pptxgen.bundle.js. Tratte e SED in cartelle distinte dello stesso file.
+      const zip = new JSZip();
+      zip.file('doc.kml', '<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>' + _kmlEsc(nome) + '</name>'
+        + _kmlFolder('Tratte', tratte, false) + (sed.length ? _kmlFolder('SED', sed, true) : '') + '</Document></kml>');
+      _downloadBlob(await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.google-earth.kmz' }), nome + '.kmz');
+    } else {
+      _downloadGeoJSON(tratte, nome + '_tratte.geojson');
+      if (sed.length) { await new Promise(r => setTimeout(r, 400)); _downloadGeoJSON(sed, nome + '_sed.geojson'); }
+    }
+    closeExports();
+  } catch (e) { alert('Export tracciato non riuscito: ' + e.message); }
+  finally { btn.disabled = false; btn.textContent = 'Scarica'; }
 }
 
 function getColor(stato){ return STATO_COLORS[stato]||'#6B7685'; }
@@ -3327,8 +3427,8 @@ async function exportPozzettiXlsx() {
   } catch (e) { alert('Export pozzetti non riuscito: ' + e.message); }
   finally { btn.disabled = false; btn.textContent = txt; }
 }
-document.addEventListener('click', e => { if (!e.target.closest('#pozzExpWrap')) closePozzExport(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closePozzExport(); });
+document.addEventListener('click', e => { if (!e.target.closest('#expWrap')) closeExports(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeExports(); });
 
 // Controllo Leaflet per il tasto SED (topleft, sotto Misura)
 const SedControl = L.Control.extend({
@@ -3538,7 +3638,7 @@ new SelectorControl().addTo(map);
 // ── REPORT AWS ───────────────────────────────────────────────────────────
 // PowerPoint con uno screenshot della mappa per cluster, in modalità
 // "Progettazione" (currentViewMode 'stato' → colore per STATO_LEGENDA/STATO_AUTORIZZAZIONE).
-// Tasto nella topbar (id="reportAwsBtn"), non più tra i controlli mappa.
+// Voce del menu Esporta in topbar; avanzamento mostrato su #esportaBtn.
 
 function _attendiMappaPronta() {
   return new Promise(resolve => {
@@ -3688,7 +3788,7 @@ function _awsAddLegend(slide) {
 }
 
 async function generaReportAWS() {
-  const btn = document.getElementById('reportAwsBtn');
+  const btn = document.getElementById('esportaBtn');
   if (!btn || btn.classList.contains('busy')) return;
   if (typeof html2canvas === 'undefined' || typeof PptxGenJS === 'undefined') {
     alert('Librerie di export (html2canvas/pptxgenjs) non disponibili.');
@@ -3785,7 +3885,7 @@ async function generaReportAWS() {
     setViewMode(prevMode);
     if (prevClusters.size) { selectedClusters = prevClusters; applyFilterClusterMulti(); }
     btn.classList.remove('busy');
-    btn.innerHTML = 'Report AWS';
+    btn.innerHTML = 'Esporta &#9662;';
   }
 }
 
@@ -4426,8 +4526,8 @@ window.addEventListener('load', () => {
     </div>
 
     <div class="help-section">
-      <h4>⬇ Esporta GeoJSON</h4>
-      <p>Il pulsante <strong>GeoJSON</strong> in alto esporta il tracciato in un file da salvare sul tuo computer, con tutte le info pratica (stato autorizzativo, ente, codici pratica, ecc.) e cantiere (stato, metri scavati/totali, impresa, date) associate a ogni tratta: se hai un filtro lotto attivo in sidebar esporta solo quei lotti, altrimenti esporta tutto il tracciato. Su richiesta puoi includere anche gli attraversamenti (SED) in un secondo file separato.</p>
+      <h4>Esporta</h4>
+      <p>Il menu <strong>Esporta</strong> in alto raccoglie <strong>Pozzetti</strong>, <strong>Report AWS</strong> e <strong>GeoJSON</strong>. Per il tracciato scegli il lotto (o tutti), il formato KMZ o GeoJSON e se includere gli attraversamenti (SED); il filtro lotto attivo in sidebar è già preselezionato. Ogni tratta porta con sé le info pratica e cantiere.</p>
     </div>
 
     <div class="help-section">
