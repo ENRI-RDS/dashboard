@@ -1311,3 +1311,4 @@ _Note di compattazione: rev.65-113 compattato 2026-07-06 (rev.10-64 già archivi
 - 2026-12-28: popup `js/avanzamento-cl.js` rinominato «Avanzamento Executive» (bottoni index/scavi); colore per cluster; `openAvanzamentoCL(ev, 'permessi'|'scavi')` evidenzia le righe. Aperto: «Permessi presentati» include INVIO PRELIMINARE e IN FIRMA RDS (da confermare).
 
 - **rev.416** (2026-12-30): fix `_compute_tratta_summary` e `_permessi_eventi_calc`: una pratica AUT il cui ultimo stato è NO COMPETENZA (chiave ENTE+PRATICA) è esclusa con tutto lo storico; prima si scartava solo la riga NO COMPETENZA e la tratta regrediva a INVIATO (TR_0499, 1A; TR_0881, lotto 5). Dopo il deploy rigenerare QGIS.geojson/Riepilogo.
+- **rev.417** (2026-12-30): popup lotto e cluster di `index.html`: il numero nella barra conta solo le pratiche AUT (i metri sono solo autorizzazioni), prima includeva NO/ORD. Card KPI non modificate (contano ancora tutti i tipi).
